@@ -1,5 +1,12 @@
-"""Piezas compartidas por todos los tests."""
+"""Piezas compartidas por todos los tests.
 
+Por defecto los tests usan SQLite. Para ejecutarlos contra PostgreSQL basta con
+definir GASTOS_TEST_POSTGRES con la URL de una base de datos vacía de pruebas:
+
+    GASTOS_TEST_POSTGRES=postgresql://postgres@localhost:5432/gastos_test pytest
+"""
+
+import os
 from datetime import date
 
 import pytest
@@ -9,6 +16,18 @@ from app import db, esquemas
 from app.main import app
 
 HOY = date(2026, 6, 15)
+URL_POSTGRES = os.environ.get("GASTOS_TEST_POSTGRES")
+
+solo_sqlite = pytest.mark.skipif(bool(URL_POSTGRES), reason="comprueba algo propio de SQLite")
+solo_postgres = pytest.mark.skipif(not URL_POSTGRES, reason="comprueba algo propio de PostgreSQL")
+
+
+def _vaciar_postgres() -> None:
+    """Deja la base de pruebas sin tablas: la app las vuelve a crear al arrancar."""
+    import psycopg
+
+    with psycopg.connect(URL_POSTGRES) as conexion:
+        conexion.execute("DROP TABLE IF EXISTS gastos CASCADE")
 
 
 @pytest.fixture(autouse=True)
@@ -21,30 +40,45 @@ def hoy_fijo(monkeypatch):
 def sin_ajustes_del_equipo(monkeypatch):
     """Los tests no deben depender de las variables de entorno de quien los ejecuta."""
     monkeypatch.delenv("GASTOS_MONEDA", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
 
 
 @pytest.fixture
-def ruta_db(tmp_path, monkeypatch):
-    """Cada test usa su propio archivo SQLite, vacío y temporal."""
+def base_de_datos(tmp_path, monkeypatch):
+    """Cada test empieza con una base de datos vacía: un archivo SQLite temporal o PostgreSQL."""
+    if URL_POSTGRES:
+        monkeypatch.setenv("DATABASE_URL", URL_POSTGRES)
+        _vaciar_postgres()
+        return None
     ruta = tmp_path / "gastos-test.db"
     monkeypatch.setenv("GASTOS_DB", str(ruta))
     return ruta
 
 
 @pytest.fixture
-def cliente(ruta_db):
+def cliente(base_de_datos):
     """Cliente HTTP que habla con la app sin levantar un servidor real."""
     with TestClient(app) as cliente:
         yield cliente
 
 
 @pytest.fixture
-def conexion(ruta_db):
-    """Conexión directa a la base de datos de pruebas, con la tabla ya creada."""
-    db.inicializar()
-    conexion = db.conectar()
-    yield conexion
-    conexion.close()
+def conexion(cliente):
+    """Conexión directa a la base de datos de pruebas, con las tablas ya creadas."""
+    with db.abrir() as conexion:
+        yield conexion
+
+
+@pytest.fixture
+def error_de_integridad(conexion):
+    """La excepción que lanza el motor cuando un dato incumple una restricción de la tabla."""
+    if conexion.es_postgres:
+        import psycopg
+
+        return psycopg.IntegrityError
+    import sqlite3
+
+    return sqlite3.IntegrityError
 
 
 @pytest.fixture

@@ -1,6 +1,5 @@
 """Punto de entrada: la API bajo /api y la página web en /."""
 
-import sqlite3
 from contextlib import asynccontextmanager
 from typing import Annotated
 
@@ -23,9 +22,10 @@ from app.esquemas import (
 
 @asynccontextmanager
 async def ciclo_de_vida(_: FastAPI):
-    """Prepara la base de datos antes de atender la primera petición."""
+    """Prepara la base de datos antes de atender la primera petición y la cierra al apagar."""
     db.inicializar()
     yield
+    db.cerrar()
 
 
 app = FastAPI(
@@ -36,8 +36,8 @@ app = FastAPI(
 )
 
 # Tipos reutilizables para los parámetros de las rutas.
-Conexion = Annotated[sqlite3.Connection, Depends(db.obtener_conexion)]
-IdGasto = Annotated[int, Path(ge=1, le=2**63 - 1)]  # el mayor entero que admite SQLite
+Conexion = Annotated[db.Conexion, Depends(db.obtener_conexion)]
+IdGasto = Annotated[int, Path(ge=1, le=2**63 - 1)]  # el mayor entero que admite la base de datos
 Mes = Annotated[
     str | None,
     Query(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$", description="Mes en formato AAAA-MM"),

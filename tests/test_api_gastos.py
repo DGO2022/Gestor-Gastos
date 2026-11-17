@@ -1,8 +1,5 @@
 """La API de gastos de punta a punta: petición HTTP -> validación -> SQLite -> respuesta."""
 
-import sqlite3
-from contextlib import closing
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -39,17 +36,16 @@ def test_crear_sin_nota_la_deja_vacia(cliente):
 @pytest.mark.parametrize(
     ("monto", "centimos"), [(19.99, 1999), ("19.99", 1999), (0.1, 10), (1234567.89, 123456789)]
 )
-def test_el_monto_se_guarda_en_centimos_exactos(crear, ruta_db, monto, centimos):
+def test_el_monto_se_guarda_en_centimos_exactos(crear, conexion, monto, centimos):
     gasto = crear(monto=monto)
 
-    with closing(sqlite3.connect(ruta_db)) as conexion:
-        guardado = conexion.execute("SELECT monto_centimos FROM gastos").fetchone()[0]
+    guardado = conexion.ejecutar("SELECT monto_centimos FROM gastos").fetchone()["monto_centimos"]
 
     assert guardado == centimos
     assert gasto["monto"] == centimos / 100
 
 
-def test_los_gastos_siguen_ahi_al_reiniciar_la_app(crear, ruta_db):
+def test_los_gastos_siguen_ahi_al_reiniciar_la_app(crear):
     creado = crear(nota="Persistente")
 
     with TestClient(app) as otra_sesion:

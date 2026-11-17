@@ -28,8 +28,16 @@ ANIO_MINIMO = 2000  # frena erratas como 0202-11-17
 MONEDA_POR_DEFECTO = "S/"
 
 
+def url_postgres() -> str | None:
+    """Cadena de conexión a PostgreSQL (variable DATABASE_URL), para producción.
+
+    Si no está definida, la app usa el archivo SQLite de `ruta_db()`.
+    """
+    return os.environ.get("DATABASE_URL", "").strip() or None
+
+
 def ruta_db() -> Path:
-    """Archivo SQLite donde se guardan los gastos.
+    """Archivo SQLite donde se guardan los gastos cuando no hay DATABASE_URL.
 
     Se puede cambiar con la variable de entorno GASTOS_DB. Se lee en cada
     llamada (no al importar) para que los tests usen su propia base de datos.

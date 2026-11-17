@@ -1,4 +1,5 @@
 # Lo necesario para ejecutar los tests.
+# (Para probarlos también contra PostgreSQL, instala además requirements-deploy.txt.)
 -r requirements.txt
 pytest==9.2.0
 httpx2==2.16.2

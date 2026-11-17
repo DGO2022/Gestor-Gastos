@@ -1,52 +1,159 @@
-"""Acceso a SQLite: conexión, esquema y consultas."""
+"""Base de datos: SQLite en local y PostgreSQL en producción, con el mismo SQL."""
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import closing
+from contextlib import contextmanager
 
 from app import config
 from app.esquemas import GastoEntrada
 
-# Los montos se guardan en céntimos enteros: sumar decimales con coma flotante
-# da errores de redondeo (0.1 + 0.2 != 0.3) y con dinero eso no es aceptable.
-# AUTOINCREMENT evita que el id de un gasto borrado se reutilice en otro.
-ESQUEMA = """
-CREATE TABLE IF NOT EXISTS gastos (
-    id             INTEGER PRIMARY KEY AUTOINCREMENT,
-    monto_centimos INTEGER NOT NULL CHECK (monto_centimos > 0),
-    categoria      TEXT    NOT NULL,
-    fecha          TEXT    NOT NULL
-                   CHECK (fecha GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
-    nota           TEXT    NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS idx_gastos_fecha ON gastos (fecha);
-"""
+_pool = None  # conexiones abiertas a PostgreSQL; None mientras se usa SQLite
 
 
-def conectar() -> sqlite3.Connection:
-    """Abre una conexión nueva. Quien la abre es responsable de cerrarla."""
-    # check_same_thread=False: FastAPI puede abrir la conexión en un hilo y
-    # usarla en otro dentro de la misma petición. Es seguro porque cada
-    # petición tiene su propia conexión y nunca se comparte.
-    conexion = sqlite3.connect(config.ruta_db(), check_same_thread=False)
-    conexion.row_factory = sqlite3.Row
-    return conexion
+class Conexion:
+    """Una conexión abierta, con la misma interfaz para los dos motores.
+
+    Solo oculta tres diferencias: el marcador de parámetros (? en SQLite y %s
+    en PostgreSQL), cómo se ejecutan varias sentencias seguidas y cómo se
+    obtiene el id de una fila recién insertada.
+    """
+
+    def __init__(self, cruda, es_postgres: bool):
+        self._cruda = cruda
+        self.es_postgres = es_postgres
+
+    def ejecutar(self, sql: str, parametros: tuple = ()):
+        """Ejecuta una sentencia. Los valores van siempre aparte, nunca pegados al SQL."""
+        if self.es_postgres:
+            sql = sql.replace("?", "%s")
+        return self._cruda.execute(sql, parametros)
+
+    def ejecutar_guion(self, sql: str) -> None:
+        """Ejecuta varias sentencias separadas por punto y coma (para crear las tablas)."""
+        if self.es_postgres:
+            self._cruda.execute(sql)
+        else:
+            self._cruda.executescript(sql)
+
+    def insertar(self, sql: str, parametros: tuple) -> int:
+        """Ejecuta un INSERT y devuelve el id de la fila creada."""
+        if self.es_postgres:
+            return self.ejecutar(f"{sql} RETURNING id", parametros).fetchone()["id"]
+        return self.ejecutar(sql, parametros).lastrowid
+
+    def confirmar(self) -> None:
+        """Guarda de forma definitiva los cambios hechos con esta conexión."""
+        self._cruda.commit()
+
+
+# --- Esquema -------------------------------------------------------------
+
+
+def _esquema(es_postgres: bool) -> str:
+    """SQL que crea las tablas. Entre un motor y otro solo cambian tres detalles."""
+    if es_postgres:
+        clave = "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY"
+        entero = "BIGINT"
+        fecha_iso = "fecha ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'"
+    else:
+        clave = "INTEGER PRIMARY KEY AUTOINCREMENT"  # así un id borrado no se reutiliza
+        entero = "INTEGER"
+        fecha_iso = "fecha GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'"
+    # Los montos se guardan en céntimos enteros: sumar decimales con coma flotante
+    # da errores de redondeo (0.1 + 0.2 != 0.3) y con dinero eso no es aceptable.
+    # La fecha va como texto ISO (AAAA-MM-DD): se ordena y se filtra igual en los dos motores.
+    return f"""
+    CREATE TABLE IF NOT EXISTS gastos (
+        id             {clave},
+        monto_centimos {entero} NOT NULL CHECK (monto_centimos > 0),
+        categoria      TEXT NOT NULL,
+        fecha          TEXT NOT NULL CHECK ({fecha_iso}),
+        nota           TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_gastos_fecha ON gastos (fecha);
+    """
+
+
+# --- Conexiones ----------------------------------------------------------
+
+
+def _abrir_pool(url: str):
+    """Abre un grupo de conexiones reutilizables a PostgreSQL."""
+    try:  # se importa aquí para que en local, con SQLite, no haga falta instalar psycopg
+        from psycopg.rows import dict_row
+        from psycopg_pool import ConnectionPool
+    except ImportError as error:
+        raise RuntimeError(
+            "DATABASE_URL está definida pero falta el conector de PostgreSQL. "
+            "Instálalo con: pip install -r requirements-deploy.txt"
+        ) from error
+
+    pool = ConnectionPool(
+        url,
+        min_size=1,
+        max_size=5,
+        kwargs={
+            "row_factory": dict_row,  # filas accesibles por nombre de columna, como en SQLite
+            # Sin sentencias preparadas: los intermediarios de conexiones (como el
+            # "pooler" de Supabase) no las admiten en todos sus modos.
+            "prepare_threshold": None,
+        },
+        check=ConnectionPool.check_connection,  # descarta conexiones que el servidor ya cerró
+        open=False,
+    )
+    try:
+        pool.open(wait=True, timeout=30)
+    except Exception as error:
+        pool.close()
+        raise RuntimeError(
+            "No se pudo conectar a PostgreSQL. Revisa DATABASE_URL (usuario, contraseña y "
+            "servidor) y que la base de datos esté activa."
+        ) from error
+    return pool
+
+
+@contextmanager
+def abrir() -> Iterator[Conexion]:
+    """Presta una conexión y la devuelve (PostgreSQL) o la cierra (SQLite) al terminar."""
+    if _pool is not None:
+        with _pool.connection() as cruda:
+            yield Conexion(cruda, es_postgres=True)
+        return
+    # check_same_thread=False: FastAPI puede abrir la conexión en un hilo y usarla en
+    # otro dentro de la misma petición. Es seguro porque cada petición tiene la suya.
+    cruda = sqlite3.connect(config.ruta_db(), check_same_thread=False)
+    cruda.row_factory = sqlite3.Row
+    try:
+        yield Conexion(cruda, es_postgres=False)
+    finally:
+        cruda.close()
+
+
+def obtener_conexion() -> Iterator[Conexion]:
+    """Dependencia de FastAPI: una conexión por petición."""
+    with abrir() as conexion:
+        yield conexion
 
 
 def inicializar() -> None:
-    """Crea el archivo y la tabla si aún no existen. Se puede llamar varias veces."""
-    config.ruta_db().parent.mkdir(parents=True, exist_ok=True)
-    with closing(conectar()) as conexion:
-        conexion.executescript(ESQUEMA)
+    """Prepara la base de datos y crea las tablas si faltan. Se puede llamar varias veces."""
+    global _pool
+    url = config.url_postgres()
+    if url and _pool is None:
+        _pool = _abrir_pool(url)
+    elif not url:
+        config.ruta_db().parent.mkdir(parents=True, exist_ok=True)
+    with abrir() as conexion:
+        conexion.ejecutar_guion(_esquema(conexion.es_postgres))
+        conexion.confirmar()
 
 
-def obtener_conexion() -> Iterator[sqlite3.Connection]:
-    """Dependencia de FastAPI: una conexión por petición, que siempre se cierra."""
-    conexion = conectar()
-    try:
-        yield conexion
-    finally:
-        conexion.close()
+def cerrar() -> None:
+    """Cierra las conexiones a PostgreSQL al apagar la app (con SQLite no hay nada que cerrar)."""
+    global _pool
+    if _pool is not None:
+        _pool.close()
+        _pool = None
 
 
 # --- Consultas -----------------------------------------------------------
@@ -54,7 +161,7 @@ def obtener_conexion() -> Iterator[sqlite3.Connection]:
 _COLUMNAS = "id, monto_centimos, categoria, fecha, nota"
 
 
-def _a_gasto(fila: sqlite3.Row) -> dict:
+def _a_gasto(fila) -> dict:
     """Fila de la tabla -> gasto como lo devuelve la API (monto en unidades, no céntimos)."""
     return {
         "id": fila["id"],
@@ -78,57 +185,57 @@ def _filtro_mes(mes: str | None) -> tuple[str, tuple[str, ...]]:
     return " WHERE fecha BETWEEN ? AND ?", (f"{mes}-01", f"{mes}-31")
 
 
-def listar_gastos(conexion: sqlite3.Connection, mes: str | None = None) -> list[dict]:
+def listar_gastos(conexion: Conexion, mes: str | None = None) -> list[dict]:
     """Gastos del más reciente al más antiguo, opcionalmente de un solo mes."""
     donde, parametros = _filtro_mes(mes)
-    filas = conexion.execute(
+    filas = conexion.ejecutar(
         f"SELECT {_COLUMNAS} FROM gastos{donde} ORDER BY fecha DESC, id DESC", parametros
     )
     return [_a_gasto(fila) for fila in filas]
 
 
-def obtener_gasto(conexion: sqlite3.Connection, gasto_id: int) -> dict | None:
-    fila = conexion.execute(f"SELECT {_COLUMNAS} FROM gastos WHERE id = ?", (gasto_id,)).fetchone()
+def obtener_gasto(conexion: Conexion, gasto_id: int) -> dict | None:
+    fila = conexion.ejecutar(f"SELECT {_COLUMNAS} FROM gastos WHERE id = ?", (gasto_id,)).fetchone()
     return _a_gasto(fila) if fila else None
 
 
-def crear_gasto(conexion: sqlite3.Connection, gasto: GastoEntrada) -> dict:
-    with conexion:  # confirma la transacción, o la deshace si algo falla
-        cursor = conexion.execute(
-            "INSERT INTO gastos (monto_centimos, categoria, fecha, nota) VALUES (?, ?, ?, ?)",
-            _a_fila(gasto),
-        )
-    return obtener_gasto(conexion, cursor.lastrowid)
+def crear_gasto(conexion: Conexion, gasto: GastoEntrada) -> dict:
+    gasto_id = conexion.insertar(
+        "INSERT INTO gastos (monto_centimos, categoria, fecha, nota) VALUES (?, ?, ?, ?)",
+        _a_fila(gasto),
+    )
+    conexion.confirmar()
+    return obtener_gasto(conexion, gasto_id)
 
 
-def actualizar_gasto(
-    conexion: sqlite3.Connection, gasto_id: int, gasto: GastoEntrada
-) -> dict | None:
+def actualizar_gasto(conexion: Conexion, gasto_id: int, gasto: GastoEntrada) -> dict | None:
     """Reemplaza los datos del gasto. Devuelve None si ese id no existe."""
-    with conexion:
-        cursor = conexion.execute(
-            "UPDATE gastos SET monto_centimos = ?, categoria = ?, fecha = ?, nota = ? WHERE id = ?",
-            (*_a_fila(gasto), gasto_id),
-        )
+    cursor = conexion.ejecutar(
+        "UPDATE gastos SET monto_centimos = ?, categoria = ?, fecha = ?, nota = ? WHERE id = ?",
+        (*_a_fila(gasto), gasto_id),
+    )
+    conexion.confirmar()
     return obtener_gasto(conexion, gasto_id) if cursor.rowcount else None
 
 
-def borrar_gasto(conexion: sqlite3.Connection, gasto_id: int) -> bool:
+def borrar_gasto(conexion: Conexion, gasto_id: int) -> bool:
     """Borra el gasto. Devuelve False si ese id no existe."""
-    with conexion:
-        cursor = conexion.execute("DELETE FROM gastos WHERE id = ?", (gasto_id,))
+    cursor = conexion.ejecutar("DELETE FROM gastos WHERE id = ?", (gasto_id,))
+    conexion.confirmar()
     return cursor.rowcount > 0
 
 
-def resumen_mensual(conexion: sqlite3.Connection, anio: int) -> list[dict]:
+def resumen_mensual(conexion: Conexion, anio: int) -> list[dict]:
     """Total y número de gastos de cada mes del año: siempre 12 meses, con ceros si no hubo."""
     resumen = {f"{anio:04d}-{mes:02d}": {"total": 0.0, "cantidad": 0} for mes in range(1, 13)}
-    filas = conexion.execute(
+    filas = conexion.ejecutar(
         """
-        SELECT substr(fecha, 1, 7) AS mes, SUM(monto_centimos) AS centimos, COUNT(*) AS cantidad
+        SELECT substr(fecha, 1, 7) AS mes,
+               CAST(SUM(monto_centimos) AS BIGINT) AS centimos,
+               COUNT(*) AS cantidad
         FROM gastos
         WHERE fecha BETWEEN ? AND ?
-        GROUP BY mes
+        GROUP BY substr(fecha, 1, 7)
         """,
         (f"{anio:04d}-01-01", f"{anio:04d}-12-31"),
     )
@@ -137,11 +244,11 @@ def resumen_mensual(conexion: sqlite3.Connection, anio: int) -> list[dict]:
     return [{"mes": mes, **datos} for mes, datos in resumen.items()]
 
 
-def resumen_por_categoria(conexion: sqlite3.Connection, mes: str | None = None) -> list[dict]:
+def resumen_por_categoria(conexion: Conexion, mes: str | None = None) -> list[dict]:
     """Total y número de gastos por categoría, de mayor a menor gasto."""
     donde, parametros = _filtro_mes(mes)
-    filas = conexion.execute(
-        "SELECT categoria, SUM(monto_centimos) AS centimos, COUNT(*) AS cantidad"
+    filas = conexion.ejecutar(
+        "SELECT categoria, CAST(SUM(monto_centimos) AS BIGINT) AS centimos, COUNT(*) AS cantidad"
         f" FROM gastos{donde} GROUP BY categoria ORDER BY centimos DESC, categoria",
         parametros,
     )

@@ -1,0 +1,4 @@
+# Lo necesario en el servidor: la app más el conector de PostgreSQL.
+-r requirements.txt
+psycopg[binary]==3.3.9
+psycopg-pool==3.3.3
