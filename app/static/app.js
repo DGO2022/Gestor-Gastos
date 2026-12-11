@@ -167,7 +167,14 @@ function pintarMes(resumenDelMes) {
   $("mes-anterior").setAttribute("aria-disabled", String(estado.mes <= estado.mesMinimo));
   $("mes-siguiente").setAttribute("aria-disabled", String(esMesActual));
   $("mes-actual").hidden = esMesActual;
-  $("total-mes").textContent = dinero(resumenDelMes.total);
+  const total = dinero(resumenDelMes.total);
+  if ($("total-mes").textContent !== total) {
+    $("total-mes").textContent = total;
+    // Vuelve a lanzar la animación suave del total (solo es visual).
+    $("total-mes").classList.remove("cambio");
+    void $("total-mes").offsetWidth;
+    $("total-mes").classList.add("cambio");
+  }
   $("total-detalle").textContent = `${cuantosGastos(resumenDelMes.cantidad)} en ${nombreDeMes(estado.mes)}`;
 }
 
@@ -228,8 +235,8 @@ function emergente(valor, detalle) {
     titleColor: tema.superficie,
     bodyColor: tema.superficie,
     titleFont: { size: 14, weight: 600 },
-    padding: 10,
-    cornerRadius: 8,
+    padding: 12,
+    cornerRadius: 10,
     callbacks: {
       title: (puntos) => valor(puntos[0].dataIndex),
       label: (punto) => detalle(punto.dataIndex),
@@ -261,7 +268,7 @@ function configDeMeses() {
           // Énfasis: el mes que se está viendo va en color y el resto en gris, como contexto.
           backgroundColor: meses.map((r) => (esElMesVisto(r) ? tema.serie : tema.serieTenue)),
           hoverBackgroundColor: meses.map((r) => (esElMesVisto(r) ? tema.serieActiva : tema.tinta3)),
-          borderRadius: 4, // punta redondeada; la base queda recta
+          borderRadius: 6, // punta redondeada; la base queda recta
           maxBarThickness: 24,
         },
       ],
@@ -334,7 +341,7 @@ function configDeCategorias() {
           // Un solo color: la categoría la dice su nombre y el monto, el largo de la barra.
           backgroundColor: tema.serie,
           hoverBackgroundColor: tema.serieActiva,
-          borderRadius: 4,
+          borderRadius: 6,
           barThickness: 14,
         },
       ],
@@ -625,6 +632,8 @@ async function iniciar() {
   Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
   Chart.defaults.maintainAspectRatio = false; // el tamaño lo manda la caja .lienzo del CSS
   Chart.defaults.plugins.legend.display = false; // una sola serie: el título ya dice qué se ve
+  Chart.defaults.animation.duration = 500; // barras que crecen con suavidad, sin rebotes
+  Chart.defaults.animation.easing = "easeOutQuart";
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) Chart.defaults.animation = false;
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", pintarGraficos);
 
