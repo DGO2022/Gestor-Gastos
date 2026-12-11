@@ -24,14 +24,14 @@ def test_crear_cuenta_devuelve_201_y_deja_la_sesion_iniciada(anonimo):
     respuesta = anonimo.post("/api/cuentas", json=ANA)
 
     assert respuesta.status_code == 201
-    assert respuesta.json() == {"usuario": "ana"}
-    assert anonimo.get("/api/sesion").json() == {"usuario": "ana"}
+    assert respuesta.json() == {"usuario": "ana", "es_admin": False}
+    assert anonimo.get("/api/sesion").json() == {"usuario": "ana", "es_admin": False}
 
 
 def test_el_nombre_de_usuario_se_guarda_en_minusculas_y_sin_espacios(anonimo):
     respuesta = anonimo.post("/api/cuentas", json={"usuario": "  Ana.Perez  ", "clave": CLAVE})
 
-    assert respuesta.json() == {"usuario": "ana.perez"}
+    assert respuesta.json() == {"usuario": "ana.perez", "es_admin": False}
 
 
 @pytest.mark.parametrize(
@@ -143,8 +143,8 @@ def test_iniciar_sesion_con_la_clave_correcta(cliente):
     respuesta = otro_navegador.post("/api/sesion", json={"usuario": " ANA ", "clave": CLAVE})
 
     assert respuesta.status_code == 200
-    assert respuesta.json() == {"usuario": "ana"}
-    assert otro_navegador.get("/api/sesion").json() == {"usuario": "ana"}
+    assert respuesta.json() == {"usuario": "ana", "es_admin": False}
+    assert otro_navegador.get("/api/sesion").json() == {"usuario": "ana", "es_admin": False}
 
 
 @pytest.mark.parametrize(

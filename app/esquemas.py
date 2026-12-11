@@ -106,6 +106,31 @@ class GastoEntrada(BaseModel):
         return nota
 
 
+def _usuario_valido(valor: object) -> str:
+    usuario = valor.strip().lower() if isinstance(valor, str) else ""
+    largo_valido = USUARIO_MIN_CARACTERES <= len(usuario) <= USUARIO_MAX_CARACTERES
+    if not largo_valido or not _USUARIO.fullmatch(usuario):
+        raise _invalido(
+            f"Usa de {USUARIO_MIN_CARACTERES} a {USUARIO_MAX_CARACTERES} caracteres: "
+            "letras sin tilde, números, punto o guion"
+        )
+    return usuario
+
+
+def _clave_valida(valor: object) -> str:
+    if not isinstance(valor, str) or len(valor) < CLAVE_MIN_CARACTERES:
+        raise _invalido(f"La contraseña debe tener al menos {CLAVE_MIN_CARACTERES} caracteres")
+    if len(valor) > CLAVE_MAX_CARACTERES:
+        raise _invalido(f"La contraseña no puede superar los {CLAVE_MAX_CARACTERES} caracteres")
+    return valor
+
+
+def _rol_valido(valor: object) -> bool:
+    if not isinstance(valor, bool):  # sin conversiones: "no" o 0 no deben dar un rol por error
+        raise _invalido("Indica true o false")
+    return valor
+
+
 class CuentaNueva(BaseModel):
     """Datos para crear una cuenta."""
 
@@ -115,23 +140,46 @@ class CuentaNueva(BaseModel):
     @field_validator("usuario", mode="before")
     @classmethod
     def _validar_usuario(cls, valor: object) -> str:
-        usuario = valor.strip().lower() if isinstance(valor, str) else ""
-        largo_valido = USUARIO_MIN_CARACTERES <= len(usuario) <= USUARIO_MAX_CARACTERES
-        if not largo_valido or not _USUARIO.fullmatch(usuario):
-            raise _invalido(
-                f"Usa de {USUARIO_MIN_CARACTERES} a {USUARIO_MAX_CARACTERES} caracteres: "
-                "letras sin tilde, números, punto o guion"
-            )
-        return usuario
+        return _usuario_valido(valor)
 
     @field_validator("clave", mode="before")
     @classmethod
     def _validar_clave(cls, valor: object) -> str:
-        if not isinstance(valor, str) or len(valor) < CLAVE_MIN_CARACTERES:
-            raise _invalido(f"La contraseña debe tener al menos {CLAVE_MIN_CARACTERES} caracteres")
-        if len(valor) > CLAVE_MAX_CARACTERES:
-            raise _invalido(f"La contraseña no puede superar los {CLAVE_MAX_CARACTERES} caracteres")
-        return valor
+        return _clave_valida(valor)
+
+
+class CuentaNuevaAdmin(CuentaNueva):
+    """Cuenta que crea un administrador desde su panel."""
+
+    es_admin: bool = False
+
+    @field_validator("es_admin", mode="before")
+    @classmethod
+    def _validar_rol(cls, valor: object) -> bool:
+        return _rol_valido(valor)
+
+
+class CambiosDeCuenta(BaseModel):
+    """Lo que un administrador cambia de una cuenta. Lo que no se envía queda igual."""
+
+    usuario: str | None = None
+    clave: str | None = None
+    es_admin: bool | None = None
+
+    @field_validator("usuario", mode="before")
+    @classmethod
+    def _validar_usuario(cls, valor: object) -> str:
+        return _usuario_valido(valor)
+
+    @field_validator("clave", mode="before")
+    @classmethod
+    def _validar_clave(cls, valor: object) -> str:
+        return _clave_valida(valor)
+
+    @field_validator("es_admin", mode="before")
+    @classmethod
+    def _validar_rol(cls, valor: object) -> bool:
+        return _rol_valido(valor)
 
 
 class Acceso(BaseModel):
@@ -142,9 +190,20 @@ class Acceso(BaseModel):
 
 
 class SesionAbierta(BaseModel):
-    """Quién tiene la sesión iniciada."""
+    """Quién tiene la sesión iniciada y si puede administrar las cuentas."""
 
     usuario: str
+    es_admin: bool
+
+
+class Cuenta(BaseModel):
+    """Una cuenta vista desde el panel de administración (sin su contraseña ni sus gastos)."""
+
+    id: int
+    usuario: str
+    es_admin: bool
+    creado_en: str
+    gastos: int  # cuántos tiene; el detalle sigue siendo privado
 
 
 class Gasto(BaseModel):

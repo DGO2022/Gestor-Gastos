@@ -42,6 +42,7 @@ def sin_ajustes_del_equipo(monkeypatch):
     """Los tests no deben depender de las variables de entorno de quien los ejecuta."""
     monkeypatch.delenv("GASTOS_MONEDA", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("GASTOS_ADMIN", raising=False)
 
 
 @pytest.fixture(autouse=True)

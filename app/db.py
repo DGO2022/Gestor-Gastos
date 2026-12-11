@@ -1,5 +1,6 @@
 """Base de datos: SQLite en local y PostgreSQL en producción, con el mismo SQL."""
 
+import logging
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -8,6 +9,7 @@ from app import config
 from app.esquemas import GastoEntrada
 
 _pool = None  # conexiones abiertas a PostgreSQL; None mientras se usa SQLite
+aviso = logging.getLogger("gestor_gastos")
 
 
 class Conexion:
@@ -45,6 +47,18 @@ class Conexion:
         """Guarda de forma definitiva los cambios hechos con esta conexión."""
         self._cruda.commit()
 
+    def deshacer(self) -> None:
+        """Descarta los cambios aún no confirmados."""
+        self._cruda.rollback()
+
+
+class UltimoAdministrador(Exception):
+    """El cambio dejaría la app sin ninguna cuenta de administrador."""
+
+
+class NombreEnUso(Exception):
+    """Otra cuenta ya usa ese nombre de usuario."""
+
 
 # --- Esquema -------------------------------------------------------------
 
@@ -67,7 +81,8 @@ def _esquema(es_postgres: bool) -> tuple[str, str]:
         id         {clave},
         nombre     TEXT NOT NULL UNIQUE,
         clave_hash TEXT NOT NULL,
-        creado_en  TEXT NOT NULL
+        creado_en  TEXT NOT NULL,
+        es_admin   BOOLEAN NOT NULL DEFAULT FALSE
     );
     CREATE TABLE IF NOT EXISTS sesiones (
         token_hash TEXT PRIMARY KEY,
@@ -99,14 +114,26 @@ def _esquema(es_postgres: bool) -> tuple[str, str]:
     return tablas, indices
 
 
-def _migrar_sqlite(conexion: "Conexion") -> None:
-    """Actualiza un gastos.db creado con la primera versión, que no tenía cuentas."""
+def _migrar(conexion: "Conexion") -> None:
+    """Actualiza las tablas creadas por versiones anteriores sin perder datos."""
+    if conexion.es_postgres:
+        # Versión 2: las cuentas pasan a tener rol (administrador o no).
+        conexion.ejecutar(
+            "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS es_admin BOOLEAN NOT NULL DEFAULT FALSE"
+        )
+        return
     columnas = {fila["name"] for fila in conexion.ejecutar("PRAGMA table_info(gastos)")}
     if "usuario_id" not in columnas:
-        # Esos gastos aún no tienen dueño: se asignarán a la primera cuenta que se cree.
+        # Versión 1, sin cuentas: esos gastos aún no tienen dueño y se asignarán a la
+        # primera cuenta que se cree.
         conexion.ejecutar(
             "ALTER TABLE gastos ADD COLUMN usuario_id INTEGER"
             " REFERENCES usuarios (id) ON DELETE CASCADE"
+        )
+    columnas = {fila["name"] for fila in conexion.ejecutar("PRAGMA table_info(usuarios)")}
+    if "es_admin" not in columnas:
+        conexion.ejecutar(
+            "ALTER TABLE usuarios ADD COLUMN es_admin BOOLEAN NOT NULL DEFAULT FALSE"
         )
 
 
@@ -183,10 +210,30 @@ def inicializar() -> None:
     with abrir() as conexion:
         tablas, indices = _esquema(conexion.es_postgres)
         conexion.ejecutar_guion(tablas)
-        if not conexion.es_postgres:
-            _migrar_sqlite(conexion)
+        _migrar(conexion)
         conexion.ejecutar_guion(indices)
         conexion.confirmar()
+        _nombrar_admin_inicial(conexion)
+
+
+def _nombrar_admin_inicial(conexion: Conexion) -> None:
+    """Da el primer rol de administrador a la cuenta que indica la variable GASTOS_ADMIN.
+
+    Solo actúa mientras no haya ningún administrador. Después la variable ya no hace
+    nada: así el administrador puede renombrar su cuenta, y nadie gana el rol
+    registrándose más tarde con el nombre antiguo.
+    """
+    nombre = config.admin_inicial()
+    if not nombre:
+        return
+    if conexion.ejecutar("SELECT 1 FROM usuarios WHERE es_admin").fetchone():
+        return
+    if not hacer_admin(conexion, nombre):
+        aviso.warning(
+            "GASTOS_ADMIN=%s, pero no existe ninguna cuenta con ese nombre. "
+            "Crea la cuenta y vuelve a arrancar la app para que sea administradora.",
+            nombre,
+        )
 
 
 def cerrar() -> None:
@@ -200,12 +247,20 @@ def cerrar() -> None:
 # --- Cuentas y sesiones --------------------------------------------------
 
 
-def crear_usuario(conexion: Conexion, nombre: str, clave_hash: str, momento: str) -> dict | None:
+def _a_usuario(fila) -> dict:
+    usuario = dict(fila)
+    usuario["es_admin"] = bool(usuario["es_admin"])  # SQLite lo guarda como 0 o 1
+    return usuario
+
+
+def crear_usuario(
+    conexion: Conexion, nombre: str, clave_hash: str, momento: str, es_admin: bool = False
+) -> dict | None:
     """Crea la cuenta y la devuelve; None si ese nombre ya estaba en uso."""
     cursor = conexion.ejecutar(
-        "INSERT INTO usuarios (nombre, clave_hash, creado_en) VALUES (?, ?, ?)"
+        "INSERT INTO usuarios (nombre, clave_hash, creado_en, es_admin) VALUES (?, ?, ?, ?)"
         " ON CONFLICT (nombre) DO NOTHING",
-        (nombre, clave_hash, momento),
+        (nombre, clave_hash, momento, es_admin),
     )
     if cursor.rowcount == 0:
         return None
@@ -218,9 +273,9 @@ def crear_usuario(conexion: Conexion, nombre: str, clave_hash: str, momento: str
 
 def buscar_usuario(conexion: Conexion, nombre: str) -> dict | None:
     fila = conexion.ejecutar(
-        "SELECT id, nombre, clave_hash FROM usuarios WHERE nombre = ?", (nombre,)
+        "SELECT id, nombre, clave_hash, es_admin FROM usuarios WHERE nombre = ?", (nombre,)
     ).fetchone()
-    return dict(fila) if fila else None
+    return _a_usuario(fila) if fila else None
 
 
 def crear_sesion(
@@ -239,16 +294,121 @@ def crear_sesion(
 def usuario_de_sesion(conexion: Conexion, token_hash: str, momento: str) -> dict | None:
     """La cuenta dueña de una sesión que siga vigente; None si no existe o ya caducó."""
     fila = conexion.ejecutar(
-        "SELECT usuarios.id, usuarios.nombre FROM sesiones"
+        "SELECT usuarios.id, usuarios.nombre, usuarios.es_admin FROM sesiones"
         " JOIN usuarios ON usuarios.id = sesiones.usuario_id"
         " WHERE sesiones.token_hash = ? AND sesiones.caduca_en > ?",
         (token_hash, momento),
     ).fetchone()
-    return dict(fila) if fila else None
+    return _a_usuario(fila) if fila else None
 
 
 def borrar_sesion(conexion: Conexion, token_hash: str) -> None:
     conexion.ejecutar("DELETE FROM sesiones WHERE token_hash = ?", (token_hash,))
+    conexion.confirmar()
+
+
+# --- Administración de cuentas -------------------------------------------
+# Solo se ve cuántos gastos tiene cada cuenta, nunca los gastos en sí.
+
+_CUENTA = """
+    SELECT usuarios.id, usuarios.nombre, usuarios.es_admin, usuarios.creado_en,
+           COUNT(gastos.id) AS gastos
+    FROM usuarios LEFT JOIN gastos ON gastos.usuario_id = usuarios.id
+"""
+_AGRUPAR = " GROUP BY usuarios.id, usuarios.nombre, usuarios.es_admin, usuarios.creado_en"
+# Condición que solo se cumple si, además de la cuenta afectada, queda otro administrador.
+_QUEDA_OTRO_ADMIN = "(SELECT COUNT(*) FROM usuarios WHERE es_admin) > 1"
+
+
+def listar_cuentas(conexion: Conexion) -> list[dict]:
+    """Todas las cuentas, por nombre, con su rol y cuántos gastos tienen."""
+    filas = conexion.ejecutar(f"{_CUENTA}{_AGRUPAR} ORDER BY usuarios.nombre")
+    return [_a_usuario(fila) for fila in filas]
+
+
+def obtener_cuenta(conexion: Conexion, usuario_id: int) -> dict | None:
+    fila = conexion.ejecutar(
+        f"{_CUENTA} WHERE usuarios.id = ?{_AGRUPAR}", (usuario_id,)
+    ).fetchone()
+    return _a_usuario(fila) if fila else None
+
+
+def hacer_admin(conexion: Conexion, nombre: str) -> bool:
+    """Da el rol de administrador a una cuenta. False si no existe."""
+    cursor = conexion.ejecutar("UPDATE usuarios SET es_admin = TRUE WHERE nombre = ?", (nombre,))
+    conexion.confirmar()
+    return cursor.rowcount > 0
+
+
+def actualizar_cuenta(
+    conexion: Conexion,
+    usuario_id: int,
+    nombre: str | None = None,
+    clave_hash: str | None = None,
+    es_admin: bool | None = None,
+) -> dict | None:
+    """Cambia los datos indicados (los que van en None se quedan igual).
+
+    Devuelve la cuenta actualizada, o None si no existe. Lanza UltimoAdministrador
+    si se quitaría el rol al único administrador y NombreEnUso si el nombre está tomado.
+    """
+    if obtener_cuenta(conexion, usuario_id) is None:
+        return None
+    if nombre is not None:
+        duena = buscar_usuario(conexion, nombre)
+        if duena is not None and duena["id"] != usuario_id:
+            raise NombreEnUso
+        conexion.ejecutar("UPDATE usuarios SET nombre = ? WHERE id = ?", (nombre, usuario_id))
+    if clave_hash is not None:
+        conexion.ejecutar(
+            "UPDATE usuarios SET clave_hash = ? WHERE id = ?", (clave_hash, usuario_id)
+        )
+    if es_admin is True:
+        conexion.ejecutar("UPDATE usuarios SET es_admin = TRUE WHERE id = ?", (usuario_id,))
+    elif es_admin is False:
+        # Se comprueba en la misma sentencia, para que dos cambios a la vez no dejen la
+        # app sin administradores.
+        cursor = conexion.ejecutar(
+            "UPDATE usuarios SET es_admin = FALSE"
+            f" WHERE id = ? AND (NOT es_admin OR {_QUEDA_OTRO_ADMIN})",
+            (usuario_id,),
+        )
+        if cursor.rowcount == 0:
+            conexion.deshacer()
+            raise UltimoAdministrador
+    conexion.confirmar()
+    return obtener_cuenta(conexion, usuario_id)
+
+
+def borrar_cuenta(conexion: Conexion, usuario_id: int, heredero_id: int | None = None) -> bool:
+    """Borra la cuenta y sus sesiones. Devuelve False si no existe.
+
+    Sus gastos se borran con ella, salvo que se indique `heredero_id`: entonces
+    pasan a esa otra cuenta. Lanza UltimoAdministrador si es el único administrador.
+    """
+    if obtener_cuenta(conexion, usuario_id) is None:
+        return False
+    if heredero_id is not None:
+        conexion.ejecutar(
+            "UPDATE gastos SET usuario_id = ? WHERE usuario_id = ?", (heredero_id, usuario_id)
+        )
+    cursor = conexion.ejecutar(
+        f"DELETE FROM usuarios WHERE id = ? AND (NOT es_admin OR {_QUEDA_OTRO_ADMIN})",
+        (usuario_id,),
+    )
+    if cursor.rowcount == 0:
+        conexion.deshacer()
+        raise UltimoAdministrador
+    conexion.confirmar()
+    return True
+
+
+def cerrar_sesiones_de(conexion: Conexion, usuario_id: int, salvo: str | None = None) -> None:
+    """Cierra todas las sesiones de una cuenta, salvo la indicada (la de quien hace el cambio)."""
+    conexion.ejecutar(
+        "DELETE FROM sesiones WHERE usuario_id = ? AND token_hash <> ?",
+        (usuario_id, salvo or ""),
+    )
     conexion.confirmar()
 
 
