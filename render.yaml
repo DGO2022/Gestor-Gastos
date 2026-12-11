@@ -1,0 +1,20 @@
+# Despliegue en Render (https://render.com) como "Blueprint".
+# Un solo servicio web sirve la página y la API. La base de datos es PostgreSQL
+# en Supabase: su cadena de conexión se pide al crear el Blueprint (DATABASE_URL).
+services:
+  - type: web
+    name: gestor-gastos
+    runtime: python
+    plan: free
+    region: virginia  # misma zona que la base de datos de Supabase (us-east-1)
+    buildCommand: pip install -r requirements-deploy.txt
+    # Render recibe el tráfico https y lo reenvía a la app: --forwarded-allow-ips
+    # hace que la app sepa que la conexión original era cifrada (cookie Secure).
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'
+    healthCheckPath: /api/salud
+    autoDeployTrigger: checksPass  # despliega cada push a main, solo si pasan los tests de GitHub
+    envVars:
+      - key: DATABASE_URL
+        sync: false  # secreto: Render lo pide al crear el Blueprint
+      - key: GASTOS_MONEDA
+        value: S/

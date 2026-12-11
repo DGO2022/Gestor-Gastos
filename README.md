@@ -1,8 +1,10 @@
 # Gestor de gastos
 
-Aplicación web local para llevar tus gastos personales: anotas cada gasto y ves en qué se va el dinero, por mes y por categoría.
+Aplicación web para llevar tus gastos personales: anotas cada gasto y ves en qué se va el dinero, por mes y por categoría. Cada persona tiene su cuenta y solo ve sus propios gastos.
 
-**Stack:** Python · FastAPI · SQLite · HTML/JS sin framework · Chart.js
+**Stack:** Python · FastAPI · PostgreSQL (Supabase) en producción y SQLite en local · HTML/JS sin framework · Chart.js · desplegado en Render
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/DGO2022/Gestor-Gastos)
 
 ![Vista principal: formulario, total del mes, gráficos y lista de gastos](docs/captura-principal.png)
 
@@ -30,6 +32,7 @@ La primera vez tarda unos segundos: crea un entorno virtual (`.venv`) e instala 
 
 ## Qué hace
 
+- **Cuentas de usuario:** registro e inicio de sesión; los gastos de cada cuenta son privados.
 - **Registrar** gastos con monto, categoría, fecha y nota.
 - **Editar y borrar** cualquier gasto (el borrado pide confirmación).
 - **Total del mes** y navegación entre meses.
@@ -59,11 +62,46 @@ Tema oscuro:
 
 Las categorías y los límites de validación están en [`app/config.py`](app/config.py).
 
-## Tus datos
+## Despliegue en producción
 
-Todo se guarda en un único archivo: **`gastos.db`**. Para hacer una copia de seguridad, copia ese archivo. No se sube al repo (está en `.gitignore`).
+Arquitectura: un servicio web en **Render** (sirve la página y la API) y la base de datos **PostgreSQL en Supabase**. Todo en planes gratuitos.
 
-> **Seguridad:** la app no tiene usuarios ni contraseña, por eso solo escucha en `127.0.0.1` (tu propio equipo). No la publiques en internet tal como está.
+```text
+Navegador ──https──> Render (FastAPI: web + API) ──> Supabase (PostgreSQL)
+```
+
+1. **Base de datos (Supabase).** En el proyecto `gestor-gastos`: *Project Settings → Database → Reset database password* y guarda la contraseña. Luego pulsa **Connect → Session pooler** y copia la URI, poniendo tu contraseña en lugar de `[YOUR-PASSWORD]`. Usa el *Session pooler* (puerto 5432): la conexión directa no funciona desde Render.
+2. **Servidor (Render).** Pulsa el botón **Deploy to Render** de arriba (o *New → Blueprint* y elige este repo). Render lee [`render.yaml`](render.yaml), te pide `DATABASE_URL`: pega la URI del paso 1 y pulsa **Apply**.
+3. En 2–3 minutos la app queda en `https://gestor-gastos-xxxx.onrender.com`. Crea tu cuenta y listo. Las tablas se crean solas al arrancar.
+
+Después, cada `git push` a `main` se despliega solo, **pero únicamente si pasan los tests** de GitHub Actions ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)), que corren contra SQLite y contra PostgreSQL.
+
+**Límites del plan gratuito:**
+
+- Render apaga el servicio tras 15 minutos sin visitas; la siguiente visita tarda cerca de 1 minuto en despertarlo.
+- Supabase pausa el proyecto tras 7 días sin uso; se reactiva desde su panel (*Restore project*).
+
+**Variables de entorno:**
+
+| Variable | Para qué | Por defecto |
+| --- | --- | --- |
+| `DATABASE_URL` | PostgreSQL de producción. Si no está, se usa SQLite | (vacía) |
+| `GASTOS_MONEDA` | Símbolo de moneda | `S/` |
+| `GASTOS_REGISTRO` | `cerrado` impide crear cuentas nuevas (las existentes siguen entrando) | abierto |
+| `GASTOS_DB` | Ruta del archivo SQLite en local | `gastos.db` |
+
+## Seguridad
+
+- Contraseñas cifradas con **scrypt** y sal propia por usuario; nunca se guardan en claro.
+- Sesión en cookie `HttpOnly`, `SameSite=Lax` y `Secure` en https, válida 30 días. En la base solo se guarda la huella SHA-256 del token.
+- Tras 10 intentos fallidos, la cuenta queda bloqueada 15 minutos.
+- Cada consulta filtra por usuario: los gastos ajenos responden 404, como si no existieran.
+- En Supabase, la seguridad por filas (RLS) cierra las tablas a su API pública.
+- Cabeceras `X-Frame-Options`, `X-Content-Type-Options`, HSTS y CSP que solo permite archivos del propio servidor.
+
+## Tus datos en local
+
+En local todo se guarda en el archivo **`gastos.db`** (no se sube al repo). Si venías usando la versión sin cuentas, tus gastos pasan a la primera cuenta que crees.
 
 ## Validaciones
 
@@ -93,6 +131,10 @@ Documentación interactiva en <http://127.0.0.1:8000/docs> (necesita internet pa
 
 | Método | Ruta | Qué hace |
 | --- | --- | --- |
+| `POST` | `/api/cuentas` | Crea una cuenta e inicia sesión |
+| `POST` | `/api/sesion` | Inicia sesión |
+| `GET` | `/api/sesion` | Quién tiene la sesión iniciada |
+| `DELETE` | `/api/sesion` | Cierra la sesión |
 | `GET` | `/api/gastos?mes=AAAA-MM` | Lista los gastos, del más reciente al más antiguo (`mes` es opcional) |
 | `POST` | `/api/gastos` | Crea un gasto |
 | `GET` | `/api/gastos/{id}` | Devuelve un gasto |
@@ -103,11 +145,7 @@ Documentación interactiva en <http://127.0.0.1:8000/docs> (necesita internet pa
 | `GET` | `/api/config` | Moneda, categorías y límites que usa la web |
 | `GET` | `/api/salud` | Comprueba que el servidor responde |
 
-Ejemplo:
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/gastos -H "Content-Type: application/json" -d '{"monto": 25.50, "categoria": "Alimentación", "fecha": "2026-11-15", "nota": "Almuerzo"}'
-```
+Todas las rutas de gastos y resúmenes exigen sesión iniciada (si no, responden `401`).
 
 ## Tests
 
@@ -133,18 +171,25 @@ Windows:
 .venv\Scripts\python -m pytest
 ```
 
-Son 212 tests (unos 2 segundos) que cubren las reglas de validación, la API completa, los resúmenes, la base de datos y los archivos de la web. Cada test usa una base SQLite temporal: nunca tocan tus datos.
+Son casi 300 tests que cubren validaciones, cuentas y sesiones, aislamiento entre usuarios, la API completa, los resúmenes, la base de datos y la web. Cada test usa una base temporal: nunca tocan tus datos. Para correrlos también contra PostgreSQL:
+
+```bash
+GASTOS_TEST_POSTGRES=postgresql://usuario:clave@localhost:5432/gastos_test pytest
+```
 
 ## Estructura
 
 ```text
-run.py                  Arranque con un solo comando
+run.py                  Arranque local con un solo comando
+render.yaml             Despliegue en Render
+.github/workflows/      Tests automáticos en cada push
 requirements.txt        Dependencias para ejecutar
 requirements-dev.txt    Dependencias para los tests
 app/
-  main.py               Rutas HTTP: la API y la página
+  main.py               Rutas HTTP: la API, las cuentas y la página
+  seguridad.py          Contraseñas, sesiones y freno de intentos
   esquemas.py           Qué datos son válidos (validaciones)
-  db.py                 SQLite: conexión, tabla y consultas
+  db.py                 SQLite o PostgreSQL: conexión, tablas y consultas
   config.py             Categorías, límites y ajustes
   static/               La web: index.html, estilos.css, app.js y Chart.js
 tests/                  Tests con pytest
@@ -154,7 +199,7 @@ docs/                   Capturas de este README
 ## Decisiones técnicas
 
 - **Dinero en céntimos enteros.** En coma flotante `0.1 + 0.2` no da `0.3`. Los montos se guardan y se suman como enteros, y solo se convierten a decimales al mostrarlos.
-- **SQLite con el módulo estándar `sqlite3`, sin ORM.** Para una tabla y siete consultas, el SQL directo es más simple y no añade dependencias.
+- **El mismo SQL para SQLite y PostgreSQL, sin ORM.** SQLite en local (cero instalación) y PostgreSQL en producción (datos persistentes). Una clase pequeña oculta las tres diferencias entre motores.
 - **Categorías en lista cerrada.** Evita que "comida", "Comida" y "comidas" aparezcan como tres barras distintas en el gráfico.
 - **Barras en lugar de gráfico de dona** para las categorías: con barras ordenadas se comparan mejor los montos, sobre todo los parecidos.
 - **Las reglas viven solo en el backend.** La web no las repite: envía los datos y muestra los mensajes que recibe.
@@ -165,4 +210,4 @@ docs/                   Capturas de este README
 - Exportar a CSV o Excel.
 - Presupuesto mensual por categoría, con aviso al superarlo.
 - Categorías personalizadas desde la web.
-- Usuarios y contraseña, si algún día se quiere usar fuera del propio equipo.
+- Recuperar la contraseña por correo.
