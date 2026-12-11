@@ -1,41 +1,56 @@
 /* Colores por función. El tema oscuro cambia solo estos valores. */
 :root {
   color-scheme: light dark;
-  --plano: #f9f9f7;          /* fondo de la página */
-  --superficie: #fcfcfb;     /* fondo de las tarjetas */
-  --tinta: #0b0b0b;          /* texto principal */
-  --tinta-2: #52514e;        /* texto secundario */
-  --tinta-3: #898781;        /* texto de apoyo y bordes de campos */
-  --borde: rgba(11, 11, 11, 0.1);
-  --rejilla: #e1e0d9;        /* líneas finas: tablas y rejilla de los gráficos */
-  --eje: #c3c2b7;
-  --serie: #2a78d6;          /* barras de los gráficos */
-  --serie-activa: #1c5cab;   /* barra bajo el cursor */
-  --serie-tenue: #c3c2b7;    /* meses que no son el seleccionado */
-  --accion: #1c5cab;         /* botón principal (texto blanco encima: 6.6:1) */
-  --accion-fuerte: #184f95;
-  --enlace: #1c5cab;
-  --error: #d03b3b;
-  --exito: #006300;
-  --resalte: rgba(42, 120, 214, 0.1);
+  --plano: #f5f5f7;          /* fondo de la página */
+  --superficie: #ffffff;     /* fondo de las tarjetas */
+  --campo: #f5f5f7;          /* fondo de los campos del formulario */
+  --tinta: #1d1d1f;          /* texto principal */
+  --tinta-2: #515154;        /* texto secundario */
+  --tinta-3: #86868b;        /* texto de apoyo y bordes de campos */
+  --borde: rgba(0, 0, 0, 0.06);
+  --rejilla: #e8e8ed;        /* líneas finas: tablas y rejilla de los gráficos */
+  --eje: #d2d2d7;
+  --serie: #0071e3;          /* barras de los gráficos */
+  --serie-activa: #0058b0;   /* barra bajo el cursor */
+  --serie-tenue: #d2d2d7;    /* meses que no son el seleccionado */
+  --accion: #0071e3;         /* botón principal (texto blanco encima: 4.6:1) */
+  --accion-fuerte: #0062c4;
+  --enlace: #0066cc;
+  --error: #d70015;
+  --exito: #1a7f37;
+  --resalte: rgba(0, 113, 227, 0.08);
+  --anillo: rgba(0, 113, 227, 0.35); /* halo del campo con el foco */
+  --cristal: rgba(245, 245, 247, 0.72); /* cabecera translúcida */
+  --sombra: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.05);
+  --sombra-alta: 0 2px 4px rgba(0, 0, 0, 0.05), 0 16px 40px rgba(0, 0, 0, 0.08);
+  --curva: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --radio: 18px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --plano: #0d0d0d;
-    --superficie: #1a1a19;
-    --tinta: #f0efec;
-    --tinta-2: #c3c2b7;
-    --borde: rgba(255, 255, 255, 0.1);
-    --rejilla: #2c2c2a;
-    --eje: #383835;
-    --serie: #3987e5;
-    --serie-activa: #6da7ec;
-    --serie-tenue: #52514e;
-    --enlace: #86b6ef;
-    --error: #e66767;
-    --exito: #0ca30c;
-    --resalte: rgba(57, 135, 229, 0.16);
+    --plano: #000000;
+    --superficie: #1c1c1e;
+    --campo: #2c2c2e;
+    --tinta: #f5f5f7;
+    --tinta-2: #c7c7cc;
+    --tinta-3: #8e8e93;
+    --borde: rgba(255, 255, 255, 0.08);
+    --rejilla: #2c2c2e;
+    --eje: #3a3a3c;
+    --serie: #0a84ff;
+    --serie-activa: #64b0ff;
+    --serie-tenue: #48484a;
+    --accion: #0a7aff;
+    --accion-fuerte: #2a8cff;
+    --enlace: #4da3ff;
+    --error: #ff6961;
+    --exito: #30d158;
+    --resalte: rgba(10, 132, 255, 0.16);
+    --anillo: rgba(10, 132, 255, 0.45);
+    --cristal: rgba(0, 0, 0, 0.7);
+    --sombra: 0 0 0 1px rgba(255, 255, 255, 0.04);
+    --sombra-alta: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 16px 40px rgba(0, 0, 0, 0.5);
   }
 }
 
@@ -49,25 +64,38 @@ body {
   margin: 0;
   background: var(--plano);
   color: var(--tinta);
-  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 17px/1.47 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Helvetica Neue",
+    system-ui, sans-serif;
+  letter-spacing: -0.01em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-.cabecera,
 main,
 .pie {
-  width: min(100% - 2rem, 62rem);
+  width: min(100% - 2rem, 64rem);
   margin-inline: auto;
 }
 
+h1,
+h2,
+h3 {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "Helvetica Neue",
+    system-ui, sans-serif;
+  letter-spacing: -0.02em;
+}
+
 h1 {
-  margin: 1.5rem 0 1rem;
-  font-size: 1.5rem;
+  margin: 0;
+  font-size: 1.3125rem;
+  font-weight: 600;
 }
 
 h2,
 h3 {
-  margin: 0 0 1rem;
-  font-size: 1.0625rem;
+  margin: 0 0 1.25rem;
+  font-size: 1.3125rem;
+  font-weight: 600;
 }
 
 :focus-visible {
@@ -80,18 +108,25 @@ h3 {
 }
 
 .tarjeta {
-  margin-bottom: 1rem;
-  padding: 1.25rem;
+  margin-bottom: 1.25rem;
+  padding: 1.75rem;
   background: var(--superficie);
   border: 1px solid var(--borde);
-  border-radius: 12px;
+  border-radius: var(--radio);
+  box-shadow: var(--sombra);
+}
+
+@media (max-width: 35.99rem) {
+  .tarjeta {
+    padding: 1.25rem;
+  }
 }
 
 /* --- Formulario ---------------------------------------------------------- */
 
 #formulario {
   display: grid;
-  gap: 1rem;
+  gap: 1.125rem;
   grid-template-columns: 1fr;
 }
 
@@ -109,26 +144,50 @@ h3 {
 
 .campo label {
   display: block;
-  margin-bottom: 0.25rem;
-  font-size: 0.875rem;
-  font-weight: 600;
+  margin-bottom: 0.375rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
   color: var(--tinta-2);
 }
 
 .opcional {
   font-weight: 400;
+  color: var(--tinta-3);
 }
 
 .campo input,
 .campo select {
   width: 100%;
-  min-height: 2.5rem;
-  padding: 0.4rem 0.6rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.875rem;
   font: inherit;
+  font-size: 1rem;
   color: var(--tinta);
+  background: var(--campo);
+  border: 1px solid transparent;
+  border-radius: 12px;
+  transition:
+    border-color 0.2s var(--curva),
+    box-shadow 0.2s var(--curva),
+    background-color 0.2s var(--curva);
+}
+
+.campo input::placeholder {
+  color: var(--tinta-3);
+}
+
+.campo input:hover,
+.campo select:hover {
+  border-color: var(--eje);
+}
+
+/* El foco se ve como un halo suave alrededor del campo. */
+.campo input:focus,
+.campo select:focus {
+  outline: none;
   background: var(--superficie);
-  border: 1px solid var(--tinta-3);
-  border-radius: 8px;
+  border-color: var(--accion);
+  box-shadow: 0 0 0 4px var(--anillo);
 }
 
 /* Sin flechitas de subir/bajar: para escribir dinero estorban. */
@@ -142,13 +201,18 @@ h3 {
   margin: 0;
 }
 
-.campo [aria-invalid="true"] {
+.campo [aria-invalid="true"],
+.campo [aria-invalid="true"]:hover {
   border-color: var(--error);
   box-shadow: 0 0 0 1px var(--error);
 }
 
+.campo [aria-invalid="true"]:focus {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--error) 30%, transparent);
+}
+
 .error {
-  margin: 0.25rem 0 0;
+  margin: 0.375rem 0 0;
   font-size: 0.8125rem;
   color: var(--error);
 }
@@ -163,28 +227,34 @@ h3 {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 0.75rem;
+  padding-top: 0.25rem;
 }
 
+/* Botones en forma de píldora. */
 .boton {
-  min-height: 2.5rem;
-  padding: 0.4rem 1rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 1.375rem;
   font: inherit;
-  font-weight: 600;
-  color: var(--tinta);
-  background: transparent;
-  border: 1px solid var(--tinta-3);
-  border-radius: 8px;
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--accion);
+  background: var(--resalte);
+  border: 0;
+  border-radius: 980px;
   cursor: pointer;
+  transition:
+    background-color 0.2s var(--curva),
+    transform 0.15s var(--curva),
+    opacity 0.2s var(--curva);
 }
 
 .boton:hover {
-  background: var(--resalte);
+  background: color-mix(in srgb, var(--accion) 14%, transparent);
 }
 
 .boton.primario {
   color: #fff;
   background: var(--accion);
-  border-color: var(--accion);
 }
 
 .boton.primario:hover {
@@ -193,9 +263,9 @@ h3 {
 
 .boton:disabled,
 .boton[aria-disabled="true"] {
-  opacity: 0.4;
+  opacity: 0.35;
   cursor: default;
-  background: transparent;
+  background: var(--resalte);
 }
 
 .boton.primario:disabled {
@@ -227,57 +297,80 @@ h3 {
 /* --- Mes y total --------------------------------------------------------- */
 
 .mes {
-  margin: 2rem 0 1.25rem;
+  margin: 2.75rem 0 2rem;
+  text-align: center;
 }
 
 .navegacion {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 0.5rem;
 }
 
 .navegacion h2 {
   /* Ancho fijo: las flechas no se mueven al pasar de "mayo" a "septiembre". */
-  min-width: 11.5rem;
+  min-width: 12rem;
   margin: 0;
-  font-size: 1.25rem;
-  text-align: center;
+  font-size: 1.0625rem;
+  font-weight: 500;
+  color: var(--tinta-2);
+  letter-spacing: -0.01em;
 }
 
 .flecha {
-  width: 2.5rem;
+  width: 2.25rem;
+  min-height: 2.25rem;
   padding: 0;
-  font-size: 1.5rem;
+  font-size: 1.375rem;
   line-height: 1;
+  color: var(--tinta-2);
+  background: var(--superficie);
+  box-shadow: var(--sombra);
+}
+
+.flecha:hover {
+  color: var(--tinta);
+  background: var(--superficie);
+}
+
+#mes-actual {
+  min-height: 2.25rem;
+  padding-block: 0.25rem;
+  font-size: 0.875rem;
 }
 
 .total {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.25rem 0.75rem;
-  margin: 0.75rem 0 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 1rem 0 0;
 }
 
 .cifra {
-  font-size: clamp(2.25rem, 9vw, 3rem);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "Helvetica Neue",
+    system-ui, sans-serif;
+  font-size: clamp(2.75rem, 11vw, 4.5rem);
   font-weight: 600;
-  line-height: 1.1;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
 .detalle {
-  color: var(--tinta-2);
+  color: var(--tinta-3);
 }
 
 /* --- Gráficos ------------------------------------------------------------ */
 
 .graficos {
   display: grid;
-  gap: 1rem;
+  gap: 1.25rem;
   grid-template-columns: 1fr;
-  margin-bottom: 1rem;
+  margin-bottom: 1.25rem;
 }
 
 @media (min-width: 52rem) {
@@ -296,9 +389,9 @@ h3 {
 }
 
 .subtitulo {
-  margin: 0 0 1rem;
+  margin: 0 0 1.25rem;
   font-size: 0.875rem;
-  color: var(--tinta-2);
+  color: var(--tinta-3);
 }
 
 /* Chart.js adapta el gráfico a esta caja; la altura incluye las etiquetas del eje. */
@@ -308,13 +401,13 @@ h3 {
 }
 
 .datos {
-  margin-top: 0.75rem;
+  margin-top: 1rem;
   font-size: 0.875rem;
 }
 
 .datos summary {
   width: fit-content;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--enlace);
   cursor: pointer;
 }
@@ -325,7 +418,7 @@ h3 {
 
 .datos th,
 .datos td {
-  padding: 0.35rem 0.5rem;
+  padding: 0.4rem 0.5rem;
 }
 
 .datos tbody th {
@@ -345,20 +438,30 @@ table {
 
 th,
 td {
-  padding: 0.6rem 0.5rem;
+  padding: 0.75rem 0.625rem;
   text-align: left;
   border-bottom: 1px solid var(--rejilla);
 }
 
 thead th {
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--tinta-2);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--tinta-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
   white-space: nowrap;
 }
 
 tbody tr:last-child td {
   border-bottom: 0;
+}
+
+#lista-gastos tr {
+  transition: background-color 0.2s var(--curva);
+}
+
+#lista-gastos tr:hover {
+  background: color-mix(in srgb, var(--tinta) 3%, transparent);
 }
 
 /* Cifras de igual ancho solo donde deben alinearse en columna. */
@@ -368,9 +471,14 @@ tbody tr:last-child td {
   font-variant-numeric: tabular-nums;
 }
 
+#lista-gastos td.numero {
+  font-weight: 600;
+}
+
 td.fecha {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  color: var(--tinta-2);
 }
 
 td.nota {
@@ -379,7 +487,8 @@ td.nota {
   overflow-wrap: anywhere;
 }
 
-tr.editando {
+tr.editando,
+#lista-gastos tr.editando:hover {
   background: var(--resalte);
 }
 
@@ -389,28 +498,35 @@ td.acciones-fila {
 }
 
 .enlace {
-  padding: 0.35rem 0.5rem;
+  padding: 0.35rem 0.625rem;
   font: inherit;
   font-size: 0.875rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--enlace);
   background: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: 980px;
   cursor: pointer;
+  transition: background-color 0.2s var(--curva);
 }
 
 .enlace:hover {
-  text-decoration: underline;
+  background: var(--resalte);
 }
 
 .enlace.peligro {
   color: var(--error);
 }
 
+.enlace.peligro:hover {
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+}
+
 .vacio {
   margin: 0;
-  color: var(--tinta-2);
+  padding: 1.5rem 0;
+  text-align: center;
+  color: var(--tinta-3);
 }
 
 /* En pantallas estrechas cada gasto se apila en dos o tres líneas en vez de cinco columnas. */
@@ -433,7 +549,7 @@ td.acciones-fila {
       "nota nota";
     align-items: center;
     column-gap: 0.75rem;
-    padding: 0.5rem 0.25rem;
+    padding: 0.75rem 0.25rem;
     border-bottom: 1px solid var(--rejilla);
   }
 
@@ -459,7 +575,7 @@ td.acciones-fila {
   td.fecha {
     grid-area: fecha;
     font-size: 0.875rem;
-    color: var(--tinta-2);
+    color: var(--tinta-3);
   }
 
   td.acciones-fila {
@@ -478,42 +594,135 @@ td.acciones-fila {
 
 /* --- Acceso y cuenta ------------------------------------------------------ */
 
+/* Cabecera fija y translúcida: el contenido se ve difuminado al pasar por debajo. */
 .cabecera {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 1rem;
+  min-height: 3.25rem;
+  padding: 0.5rem max(1rem, (100% - 64rem) / 2);
+  background: var(--cristal);
+  border-bottom: 1px solid var(--borde);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
 }
 
 .cuenta {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  font-size: 0.9375rem;
   color: var(--tinta-2);
 }
 
 .acceso {
   width: min(100% - 2rem, 24rem);
-  margin-inline: auto;
+  margin: 4rem auto 1.25rem;
+  padding: 2.25rem 2rem;
+  box-shadow: var(--sombra-alta);
+}
+
+.acceso h2 {
+  margin-bottom: 1.75rem;
+  font-size: 1.75rem;
+  text-align: center;
 }
 
 #form-acceso {
   display: grid;
-  gap: 1rem;
+  gap: 1.125rem;
+}
+
+#form-acceso .boton {
+  width: 100%;
+  margin-top: 0.25rem;
 }
 
 .cambiar-modo {
-  margin: 1rem 0 0;
+  margin: 1.5rem 0 0;
+  font-size: 0.9375rem;
+  text-align: center;
   color: var(--tinta-2);
 }
 
 .pie {
-  margin-block: 1.5rem 2rem;
-  font-size: 0.875rem;
-  color: var(--tinta-2);
+  margin-block: 2rem 2.5rem;
+  font-size: 0.8125rem;
+  text-align: center;
+  color: var(--tinta-3);
 }
 
 .pie p {
   margin: 0;
+}
+
+/* --- Movimiento ---------------------------------------------------------- */
+
+/* Animaciones breves y suaves. Quien pide menos movimiento en su sistema no ve ninguna. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes aparecer {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @keyframes cambio-de-cifra {
+    from {
+      opacity: 0.25;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  /* Al entrar, las secciones aparecen una tras otra. */
+  .acceso,
+  #app > * {
+    animation: aparecer 0.6s var(--curva) both;
+  }
+
+  #app > :nth-child(2) {
+    animation-delay: 0.06s;
+  }
+
+  #app > :nth-child(3) {
+    animation-delay: 0.12s;
+  }
+
+  #app > :nth-child(4) {
+    animation-delay: 0.18s;
+  }
+
+  /* El total se asienta con suavidad cada vez que cambia de mes o de valor. */
+  .cifra.cambio {
+    animation: cambio-de-cifra 0.4s var(--curva);
+  }
+
+  #lista-gastos tr {
+    animation: aparecer 0.35s var(--curva) both;
+  }
+
+  .tarjeta {
+    transition: box-shadow 0.3s var(--curva);
+  }
+
+  .graficos .tarjeta:hover {
+    box-shadow: var(--sombra-alta);
+  }
+
+  .boton:active:not(:disabled):not([aria-disabled="true"]) {
+    transform: scale(0.97);
+  }
 }
