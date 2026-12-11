@@ -90,9 +90,10 @@ function cuantosGastos(cantidad) {
 
 class ErrorDeApi extends Error {
   /** `detalle` es un texto (404, red...) o la lista [{campo, mensaje}] de un 422. */
-  constructor(detalle) {
+  constructor(detalle, estadoHttp = 0) {
     super(typeof detalle === "string" ? detalle : "Revisa los datos marcados.");
     this.campos = Array.isArray(detalle) ? detalle : [];
+    this.estadoHttp = estadoHttp;
   }
 }
 
@@ -109,8 +110,12 @@ async function api(metodo, ruta, cuerpo) {
   }
   if (respuesta.status === 204) return null;
   const datos = await respuesta.json().catch(() => null);
+  if (respuesta.status === 401 && !ruta.startsWith("/api/sesion")) {
+    mostrarAcceso(); // la sesión caducó o se cerró en otro sitio
+  }
   if (!respuesta.ok) {
-    throw new ErrorDeApi(datos?.detail ?? `El servidor respondió con un error (${respuesta.status}).`);
+    const detalle = datos?.detail ?? `El servidor respondió con un error (${respuesta.status}).`;
+    throw new ErrorDeApi(detalle, respuesta.status);
   }
   return datos;
 }
@@ -132,6 +137,7 @@ function limpiarErrores() {
 /** Pone cada error del backend bajo su campo; lo que no sea de un campo va al aviso general. */
 function mostrarError(error) {
   if (!(error instanceof ErrorDeApi)) throw error; // fallo de programación: que se vea en la consola
+  if (error.estadoHttp === 401) return; // ya se está mostrando la pantalla de acceso
   const generales = [];
   for (const { campo, mensaje } of error.campos) {
     const destino = $(`error-${campo}`);
@@ -514,10 +520,86 @@ async function borrarGasto(gasto) {
   await cargar().catch(mostrarError); // también si falló: la lista puede estar desactualizada
 }
 
+// --- Acceso: iniciar sesión, crear cuenta y salir -------------------------
+
+let creandoCuenta = false;
+let registroAbierto = true;
+
+function pintarModoAcceso() {
+  $("titulo-acceso").textContent = creandoCuenta ? "Crear cuenta" : "Iniciar sesión";
+  $("boton-acceso").textContent = creandoCuenta ? "Crear cuenta" : "Entrar";
+  $("clave").autocomplete = creandoCuenta ? "new-password" : "current-password";
+  $("pregunta-modo").textContent = creandoCuenta ? "¿Ya tienes cuenta?" : "¿No tienes cuenta?";
+  $("boton-modo").textContent = creandoCuenta ? "Inicia sesión" : "Crea una";
+  $("cambiar-modo").hidden = !registroAbierto;
+  for (const campo of ["usuario", "clave"]) {
+    $(`error-${campo}`).textContent = "";
+    $(campo).removeAttribute("aria-invalid");
+  }
+  $("aviso-acceso").textContent = "";
+  $("aviso-acceso").className = "aviso";
+}
+
+function mostrarAcceso() {
+  $("app").hidden = true;
+  $("cuenta").hidden = true;
+  $("acceso").hidden = false;
+  $("clave").value = "";
+  pintarModoAcceso();
+  $("usuario").focus();
+}
+
+async function mostrarApp(usuario) {
+  creandoCuenta = false; // al volver a la pantalla de acceso, lo normal es iniciar sesión
+  $("acceso").hidden = true;
+  $("app").hidden = false;
+  $("cuenta").hidden = false;
+  $("nombre-usuario").textContent = usuario;
+  estado.mes = mesDeHoy();
+  reiniciarFormulario();
+  avisar("");
+  await cargar();
+}
+
+async function entrar(evento) {
+  evento.preventDefault();
+  pintarModoAcceso();
+  $("boton-acceso").disabled = true;
+  try {
+    const datos = { usuario: $("usuario").value, clave: $("clave").value };
+    const sesion = await api("POST", creandoCuenta ? "/api/cuentas" : "/api/sesion", datos);
+    $("clave").value = "";
+    await mostrarApp(sesion.usuario);
+  } catch (error) {
+    if (!(error instanceof ErrorDeApi)) throw error;
+    const generales = [];
+    for (const { campo, mensaje } of error.campos) {
+      if (campo === "usuario" || campo === "clave") {
+        $(`error-${campo}`).textContent = mensaje;
+        $(campo).setAttribute("aria-invalid", "true");
+      } else {
+        generales.push(mensaje);
+      }
+    }
+    $("aviso-acceso").textContent = generales.length ? generales.join(" ") : error.message;
+    $("aviso-acceso").className = "aviso error";
+    (document.querySelector("#form-acceso [aria-invalid='true']") ?? $("clave")).focus();
+  } finally {
+    $("boton-acceso").disabled = false;
+  }
+}
+
+async function salir() {
+  await api("DELETE", "/api/sesion").catch(() => null);
+  estado.gastos = [];
+  mostrarAcceso();
+}
+
 // --- Arranque --------------------------------------------------------------
 
 async function iniciar() {
   const config = await api("GET", "/api/config");
+  registroAbierto = config.registro_abierto;
   estado.moneda = config.moneda;
   estado.mesMinimo = `${config.anio_minimo}-01`;
 
@@ -546,7 +628,21 @@ async function iniciar() {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) Chart.defaults.animation = false;
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", pintarGraficos);
 
-  await cargar();
+  $("form-acceso").addEventListener("submit", (evento) => entrar(evento));
+  $("boton-modo").addEventListener("click", () => {
+    creandoCuenta = !creandoCuenta;
+    pintarModoAcceso();
+    $("usuario").focus();
+  });
+  $("salir").addEventListener("click", salir);
+
+  try {
+    const sesion = await api("GET", "/api/sesion");
+    await mostrarApp(sesion.usuario);
+  } catch (error) {
+    if (!(error instanceof ErrorDeApi) || error.estadoHttp !== 401) throw error;
+    mostrarAcceso();
+  }
 }
 
 iniciar().catch(mostrarError);

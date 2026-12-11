@@ -476,6 +476,38 @@ td.acciones-fila {
   }
 }
 
+/* --- Acceso y cuenta ------------------------------------------------------ */
+
+.cabecera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.cuenta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--tinta-2);
+}
+
+.acceso {
+  width: min(100% - 2rem, 24rem);
+  margin-inline: auto;
+}
+
+#form-acceso {
+  display: grid;
+  gap: 1rem;
+}
+
+.cambiar-modo {
+  margin: 1rem 0 0;
+  color: var(--tinta-2);
+}
+
 .pie {
   margin-block: 1.5rem 2rem;
   font-size: 0.875rem;

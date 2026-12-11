@@ -13,9 +13,36 @@
 <body>
   <header class="cabecera">
     <h1>Gestor de gastos</h1>
+    <div class="cuenta" id="cuenta" hidden>
+      <span id="nombre-usuario"></span>
+      <button type="button" id="salir" class="enlace">Cerrar sesión</button>
+    </div>
   </header>
 
-  <main>
+  <section class="tarjeta acceso" id="acceso" aria-labelledby="titulo-acceso" hidden>
+    <h2 id="titulo-acceso">Iniciar sesión</h2>
+    <form id="form-acceso" novalidate>
+      <div class="campo">
+        <label for="usuario">Usuario</label>
+        <input id="usuario" type="text" autocomplete="username" autocapitalize="none"
+               spellcheck="false" aria-describedby="error-usuario">
+        <p class="error" id="error-usuario"></p>
+      </div>
+      <div class="campo">
+        <label for="clave">Contraseña</label>
+        <input id="clave" type="password" autocomplete="current-password" aria-describedby="error-clave">
+        <p class="error" id="error-clave"></p>
+      </div>
+      <button type="submit" id="boton-acceso" class="boton primario">Entrar</button>
+      <p id="aviso-acceso" class="aviso" role="status"></p>
+    </form>
+    <p class="cambiar-modo" id="cambiar-modo">
+      <span id="pregunta-modo">¿No tienes cuenta?</span>
+      <button type="button" id="boton-modo" class="enlace">Crear una</button>
+    </p>
+  </section>
+
+  <main id="app" hidden>
     <section class="tarjeta" aria-labelledby="titulo-formulario">
       <h2 id="titulo-formulario">Nuevo gasto</h2>
       <!-- novalidate: las reglas viven en el backend, que responde con el mensaje de cada campo. -->
@@ -112,7 +139,7 @@
   </main>
 
   <footer class="pie">
-    <p>Tus gastos se guardan solo en este equipo, en el archivo <code>gastos.db</code>.</p>
+    <p>Tus gastos son privados: solo los ves tú, con tu cuenta.</p>
   </footer>
 
   <script src="/static/vendor/chart.umd.min.js" defer></script>
