@@ -1,23 +1,30 @@
 """Punto de entrada: la API bajo /api y la página web en /."""
 
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import config, db, esquemas
+from app import config, db, esquemas, seguridad
 from app.config import ANIO_MINIMO
 from app.esquemas import (
+    Acceso,
     Configuracion,
+    CuentaNueva,
     DatosInvalidos,
     Gasto,
     GastoEntrada,
+    SesionAbierta,
     TotalCategoria,
     TotalMes,
 )
+
+COOKIE_DE_SESION = "sesion"
+freno = seguridad.FrenoDeIntentos(config.INTENTOS_FALLIDOS_MAXIMOS, config.MINUTOS_DE_ESPERA * 60)
 
 
 @asynccontextmanager
@@ -30,13 +37,33 @@ async def ciclo_de_vida(_: FastAPI):
 
 app = FastAPI(
     title="Gestor de gastos",
-    version="1.0.0",
+    version="2.0.0",
     lifespan=ciclo_de_vida,
     responses={422: {"model": DatosInvalidos, "description": "Datos inválidos"}},
 )
 
+
+def ahora() -> datetime:
+    """Momento actual en UTC. Va en una función para poder fijarlo en los tests."""
+    return datetime.now(UTC)
+
+
 # Tipos reutilizables para los parámetros de las rutas.
 Conexion = Annotated[db.Conexion, Depends(db.obtener_conexion)]
+
+
+def usuario_actual(peticion: Request, conexion: Conexion) -> dict:
+    """La cuenta que tiene la sesión iniciada. Sin sesión válida, responde 401."""
+    token = peticion.cookies.get(COOKIE_DE_SESION)
+    usuario = None
+    if token:
+        usuario = db.usuario_de_sesion(conexion, seguridad.huella(token), ahora().isoformat())
+    if usuario is None:
+        raise HTTPException(status_code=401, detail="Inicia sesión para continuar")
+    return usuario
+
+
+Usuario = Annotated[dict, Depends(usuario_actual)]  # exige sesión iniciada
 IdGasto = Annotated[int, Path(ge=1, le=2**63 - 1)]  # el mayor entero que admite la base de datos
 Mes = Annotated[
     str | None,
@@ -46,13 +73,16 @@ Anio = Annotated[int | None, Query(ge=ANIO_MINIMO, le=9999, description="Año; s
 
 
 @app.middleware("http")
-async def sin_cache(peticion: Request, siguiente):
-    """Hace que el navegador pregunte siempre si hay una versión nueva antes de usar su copia.
-
-    Sin esto, tras actualizar la app el navegador puede seguir usando el JavaScript antiguo.
-    """
+async def cabeceras_de_seguridad(peticion: Request, siguiente):
+    """Añade a cada respuesta las cabeceras que protegen al navegador."""
     respuesta = await siguiente(peticion)
+    # El navegador pregunta siempre si hay versión nueva: tras actualizar no usa JavaScript viejo.
     respuesta.headers.setdefault("Cache-Control", "no-cache")
+    respuesta.headers["X-Content-Type-Options"] = "nosniff"  # no adivinar tipos de archivo
+    respuesta.headers["X-Frame-Options"] = "DENY"  # la página no se puede incrustar en otra web
+    respuesta.headers["Referrer-Policy"] = "same-origin"
+    if peticion.url.scheme == "https":  # obliga a usar siempre la conexión cifrada
+        respuesta.headers["Strict-Transport-Security"] = "max-age=31536000"
     return respuesta
 
 
@@ -60,11 +90,15 @@ async def sin_cache(peticion: Request, siguiente):
 
 CUERPO = "cuerpo"
 MENSAJES = {
-    CUERPO: "Se esperaba un objeto JSON con monto, categoria, fecha y nota",
+    CUERPO: "Se esperaba un objeto JSON con los datos",
     "gasto_id": "El id del gasto debe ser un número entero positivo",
     "mes": "El mes debe tener el formato AAAA-MM",
     "anio": f"El año debe ser un número entre {ANIO_MINIMO} y 9999",
 }
+
+
+def _respuesta_422(*errores: dict) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": list(errores)})
 
 
 @app.exception_handler(RequestValidationError)
@@ -81,7 +115,7 @@ async def datos_invalidos(_: Request, error: RequestValidationError) -> JSONResp
         else:
             mensaje = MENSAJES.get(campo, "Valor no válido")
         detalle.append({"campo": campo, "mensaje": mensaje})
-    return JSONResponse(status_code=422, content={"detail": detalle})
+    return _respuesta_422(*detalle)
 
 
 def _o_404(gasto: dict | None) -> dict:
@@ -90,12 +124,13 @@ def _o_404(gasto: dict | None) -> dict:
     return gasto
 
 
-# --- Rutas ---------------------------------------------------------------
+# --- Estado y ajustes ----------------------------------------------------
 
 
 @app.get("/api/salud")
-def salud() -> dict[str, str]:
-    """Comprobación rápida de que el servidor responde."""
+def salud(conexion: Conexion) -> dict[str, str]:
+    """Comprueba que el servidor responde y que llega a la base de datos."""
+    conexion.ejecutar("SELECT 1")
     return {"estado": "ok"}
 
 
@@ -107,47 +142,123 @@ def configuracion():
         "categorias": config.CATEGORIAS,
         "nota_max_caracteres": config.NOTA_MAX_CARACTERES,
         "anio_minimo": config.ANIO_MINIMO,
+        "registro_abierto": config.registro_abierto(),
     }
 
 
+# --- Cuentas y sesiones --------------------------------------------------
+
+
+def _abrir_sesion(
+    conexion: db.Conexion, peticion: Request, respuesta: Response, usuario: dict
+) -> dict:
+    """Crea la sesión y entrega su token al navegador en una cookie."""
+    token = seguridad.nuevo_token()
+    momento = ahora()
+    caduca = momento + timedelta(days=config.DIAS_DE_SESION)
+    db.crear_sesion(
+        conexion, usuario["id"], seguridad.huella(token), momento.isoformat(), caduca.isoformat()
+    )
+    respuesta.set_cookie(
+        COOKIE_DE_SESION,
+        token,
+        max_age=config.DIAS_DE_SESION * 24 * 3600,
+        httponly=True,  # JavaScript no puede leerla: un script malicioso no la roba
+        samesite="lax",  # no viaja en peticiones lanzadas desde otras webs (CSRF)
+        secure=peticion.url.scheme == "https",  # en producción, solo por conexión cifrada
+    )
+    return {"usuario": usuario["nombre"]}
+
+
+@app.post("/api/cuentas", response_model=SesionAbierta, status_code=201)
+def crear_cuenta(cuenta: CuentaNueva, peticion: Request, respuesta: Response, conexion: Conexion):
+    """Crea una cuenta y deja la sesión iniciada."""
+    if not config.registro_abierto():
+        raise HTTPException(status_code=403, detail="El registro de cuentas nuevas está cerrado")
+    usuario = db.crear_usuario(
+        conexion, cuenta.usuario, seguridad.hash_de_clave(cuenta.clave), ahora().isoformat()
+    )
+    if usuario is None:
+        return _respuesta_422(
+            {"campo": "usuario", "mensaje": "Ese nombre de usuario ya está en uso"}
+        )
+    return _abrir_sesion(conexion, peticion, respuesta, usuario)
+
+
+@app.post("/api/sesion", response_model=SesionAbierta)
+def iniciar_sesion(acceso: Acceso, peticion: Request, respuesta: Response, conexion: Conexion):
+    nombre = acceso.usuario.strip().lower()
+    if freno.bloqueado(nombre):
+        raise HTTPException(
+            status_code=429,
+            detail=f"Demasiados intentos fallidos. Espera {config.MINUTOS_DE_ESPERA} minutos.",
+        )
+    usuario = db.buscar_usuario(conexion, nombre)
+    # Aunque el usuario no exista se comprueba una contraseña: así la respuesta tarda lo
+    # mismo y no revela qué nombres de usuario están registrados.
+    guardado = usuario["clave_hash"] if usuario else seguridad.hash_de_relleno()
+    if not seguridad.clave_correcta(acceso.clave, guardado) or usuario is None:
+        freno.anotar_fallo(nombre)
+        raise HTTPException(status_code=401, detail="Usuario o contraseña incorrectos")
+    freno.olvidar(nombre)
+    return _abrir_sesion(conexion, peticion, respuesta, usuario)
+
+
+@app.get("/api/sesion", response_model=SesionAbierta)
+def sesion_actual(usuario: Usuario):
+    """Dice quién tiene la sesión iniciada (o 401 si nadie)."""
+    return {"usuario": usuario["nombre"]}
+
+
+@app.delete("/api/sesion", status_code=204)
+def cerrar_sesion(peticion: Request, respuesta: Response, conexion: Conexion) -> None:
+    token = peticion.cookies.get(COOKIE_DE_SESION)
+    if token:
+        db.borrar_sesion(conexion, seguridad.huella(token))
+    respuesta.delete_cookie(COOKIE_DE_SESION)
+
+
+# --- Gastos (siempre los de quien tiene la sesión) -----------------------
+
+
 @app.get("/api/gastos", response_model=list[Gasto])
-def listar_gastos(conexion: Conexion, mes: Mes = None):
+def listar_gastos(usuario: Usuario, conexion: Conexion, mes: Mes = None):
     """Gastos del más reciente al más antiguo. Con `mes`, solo los de ese mes."""
-    return db.listar_gastos(conexion, mes)
+    return db.listar_gastos(conexion, usuario["id"], mes)
 
 
 @app.post("/api/gastos", response_model=Gasto, status_code=201)
-def crear_gasto(gasto: GastoEntrada, conexion: Conexion):
-    return db.crear_gasto(conexion, gasto)
+def crear_gasto(gasto: GastoEntrada, usuario: Usuario, conexion: Conexion):
+    return db.crear_gasto(conexion, usuario["id"], gasto)
 
 
 @app.get("/api/gastos/{gasto_id}", response_model=Gasto)
-def obtener_gasto(gasto_id: IdGasto, conexion: Conexion):
-    return _o_404(db.obtener_gasto(conexion, gasto_id))
+def obtener_gasto(gasto_id: IdGasto, usuario: Usuario, conexion: Conexion):
+    return _o_404(db.obtener_gasto(conexion, usuario["id"], gasto_id))
 
 
 @app.put("/api/gastos/{gasto_id}", response_model=Gasto)
-def actualizar_gasto(gasto_id: IdGasto, gasto: GastoEntrada, conexion: Conexion):
+def actualizar_gasto(gasto_id: IdGasto, gasto: GastoEntrada, usuario: Usuario, conexion: Conexion):
     """Reemplaza el gasto completo: se envían los mismos datos que al crearlo."""
-    return _o_404(db.actualizar_gasto(conexion, gasto_id, gasto))
+    return _o_404(db.actualizar_gasto(conexion, usuario["id"], gasto_id, gasto))
 
 
 @app.delete("/api/gastos/{gasto_id}", status_code=204)
-def borrar_gasto(gasto_id: IdGasto, conexion: Conexion) -> None:
-    if not db.borrar_gasto(conexion, gasto_id):
+def borrar_gasto(gasto_id: IdGasto, usuario: Usuario, conexion: Conexion) -> None:
+    if not db.borrar_gasto(conexion, usuario["id"], gasto_id):
         raise HTTPException(status_code=404, detail="Gasto no encontrado")
 
 
 @app.get("/api/resumen/mensual", response_model=list[TotalMes])
-def resumen_mensual(conexion: Conexion, anio: Anio = None):
+def resumen_mensual(usuario: Usuario, conexion: Conexion, anio: Anio = None):
     """Total gastado en cada uno de los 12 meses del año (el actual si no se indica)."""
-    return db.resumen_mensual(conexion, anio or esquemas.hoy().year)
+    return db.resumen_mensual(conexion, usuario["id"], anio or esquemas.hoy().year)
 
 
 @app.get("/api/resumen/categorias", response_model=list[TotalCategoria])
-def resumen_por_categoria(conexion: Conexion, mes: Mes = None):
+def resumen_por_categoria(usuario: Usuario, conexion: Conexion, mes: Mes = None):
     """Total gastado por categoría, de mayor a menor. Con `mes`, solo el de ese mes."""
-    return db.resumen_por_categoria(conexion, mes)
+    return db.resumen_por_categoria(conexion, usuario["id"], mes)
 
 
 # --- Página web ----------------------------------------------------------

@@ -12,10 +12,11 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
-from app import db, esquemas
+from app import config, db, esquemas, main, seguridad
 from app.main import app
 
 HOY = date(2026, 6, 15)
+CLAVE = "clave-de-pruebas"  # contraseña de las cuentas que crean los tests
 URL_POSTGRES = os.environ.get("GASTOS_TEST_POSTGRES")
 
 solo_sqlite = pytest.mark.skipif(bool(URL_POSTGRES), reason="comprueba algo propio de SQLite")
@@ -27,7 +28,7 @@ def _vaciar_postgres() -> None:
     import psycopg
 
     with psycopg.connect(URL_POSTGRES) as conexion:
-        conexion.execute("DROP TABLE IF EXISTS gastos CASCADE")
+        conexion.execute("DROP TABLE IF EXISTS gastos, sesiones, usuarios CASCADE")
 
 
 @pytest.fixture(autouse=True)
@@ -43,6 +44,18 @@ def sin_ajustes_del_equipo(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def cuentas_rapidas(monkeypatch):
+    """Abarata el cifrado de contraseñas y estrena el freno de intentos en cada test."""
+    monkeypatch.setattr(seguridad, "COSTE", {"n": 2**4, "r": 8, "p": 1})
+    seguridad.hash_de_relleno.cache_clear()
+    freno = seguridad.FrenoDeIntentos(
+        config.INTENTOS_FALLIDOS_MAXIMOS, config.MINUTOS_DE_ESPERA * 60
+    )
+    monkeypatch.setattr(main, "freno", freno)
+    monkeypatch.delenv("GASTOS_REGISTRO", raising=False)
+
+
 @pytest.fixture
 def base_de_datos(tmp_path, monkeypatch):
     """Cada test empieza con una base de datos vacía: un archivo SQLite temporal o PostgreSQL."""
@@ -55,15 +68,36 @@ def base_de_datos(tmp_path, monkeypatch):
     return ruta
 
 
+def registrar(cliente: TestClient, usuario: str, clave: str = CLAVE) -> None:
+    """Crea una cuenta; el cliente queda con la sesión iniciada (guarda la cookie)."""
+    respuesta = cliente.post("/api/cuentas", json={"usuario": usuario, "clave": clave})
+    assert respuesta.status_code == 201, respuesta.text
+
+
 @pytest.fixture
-def cliente(base_de_datos):
-    """Cliente HTTP que habla con la app sin levantar un servidor real."""
+def anonimo(base_de_datos):
+    """Cliente HTTP sin sesión iniciada, contra la app ya arrancada."""
     with TestClient(app) as cliente:
         yield cliente
 
 
 @pytest.fixture
-def conexion(cliente):
+def cliente(anonimo):
+    """Cliente HTTP con la sesión de «ana» iniciada."""
+    registrar(anonimo, "ana")
+    return anonimo
+
+
+@pytest.fixture
+def otro_cliente(cliente):
+    """Una segunda persona, «beto», con su propia sesión en la misma app."""
+    otro = TestClient(app)
+    registrar(otro, "beto")
+    return otro
+
+
+@pytest.fixture
+def conexion(anonimo):
     """Conexión directa a la base de datos de pruebas, con las tablas ya creadas."""
     with db.abrir() as conexion:
         yield conexion

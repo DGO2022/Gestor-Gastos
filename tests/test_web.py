@@ -50,3 +50,20 @@ def test_no_se_puede_salir_de_la_carpeta_web(cliente):
 
     assert respuesta.status_code == 404
     assert "ruta_db" not in respuesta.text
+
+
+@pytest.mark.parametrize("ruta", ["/", "/static/app.js", "/api/config"])
+def test_las_respuestas_llevan_cabeceras_de_seguridad(anonimo, ruta):
+    cabeceras = anonimo.get(ruta).headers
+
+    assert cabeceras["x-content-type-options"] == "nosniff"
+    assert cabeceras["x-frame-options"] == "DENY"
+    assert cabeceras["referrer-policy"] == "same-origin"
+    assert "strict-transport-security" not in cabeceras  # solo tiene sentido con https
+
+
+def test_salud_comprueba_tambien_la_base_de_datos(anonimo):
+    respuesta = anonimo.get("/api/salud")
+
+    assert respuesta.status_code == 200
+    assert respuesta.json() == {"estado": "ok"}

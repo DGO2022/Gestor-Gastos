@@ -27,6 +27,15 @@ ANIO_MINIMO = 2000  # frena erratas como 0202-11-17
 
 MONEDA_POR_DEFECTO = "S/"
 
+# Cuentas de usuario y sesiones.
+USUARIO_MIN_CARACTERES = 3
+USUARIO_MAX_CARACTERES = 30
+CLAVE_MIN_CARACTERES = 8
+CLAVE_MAX_CARACTERES = 128
+DIAS_DE_SESION = 30
+INTENTOS_FALLIDOS_MAXIMOS = 10  # por usuario; después hay que esperar
+MINUTOS_DE_ESPERA = 15
+
 
 def url_postgres() -> str | None:
     """Cadena de conexión a PostgreSQL (variable DATABASE_URL), para producción.
@@ -48,3 +57,8 @@ def ruta_db() -> Path:
 def moneda() -> str:
     """Símbolo que acompaña a los montos en la web. Se cambia con GASTOS_MONEDA."""
     return os.environ.get("GASTOS_MONEDA", "").strip() or MONEDA_POR_DEFECTO
+
+
+def registro_abierto() -> bool:
+    """Si se pueden crear cuentas nuevas. Se cierra con GASTOS_REGISTRO=cerrado."""
+    return os.environ.get("GASTOS_REGISTRO", "").strip().lower() != "cerrado"

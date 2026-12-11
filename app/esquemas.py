@@ -8,11 +8,21 @@ from decimal import Decimal
 from pydantic import BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
 
-from app.config import ANIO_MINIMO, CATEGORIAS, MONTO_MAXIMO, NOTA_MAX_CARACTERES
+from app.config import (
+    ANIO_MINIMO,
+    CATEGORIAS,
+    CLAVE_MAX_CARACTERES,
+    CLAVE_MIN_CARACTERES,
+    MONTO_MAXIMO,
+    NOTA_MAX_CARACTERES,
+    USUARIO_MAX_CARACTERES,
+    USUARIO_MIN_CARACTERES,
+)
 
 DOS_DECIMALES = Decimal("0.01")
 _NUMERO = re.compile(r"[+-]?[0-9]+(\.[0-9]+)?")
 _FECHA_ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_USUARIO = re.compile(r"[a-z0-9._-]+")
 
 
 def hoy() -> date:
@@ -96,6 +106,47 @@ class GastoEntrada(BaseModel):
         return nota
 
 
+class CuentaNueva(BaseModel):
+    """Datos para crear una cuenta."""
+
+    usuario: str
+    clave: str
+
+    @field_validator("usuario", mode="before")
+    @classmethod
+    def _validar_usuario(cls, valor: object) -> str:
+        usuario = valor.strip().lower() if isinstance(valor, str) else ""
+        largo_valido = USUARIO_MIN_CARACTERES <= len(usuario) <= USUARIO_MAX_CARACTERES
+        if not largo_valido or not _USUARIO.fullmatch(usuario):
+            raise _invalido(
+                f"Usa de {USUARIO_MIN_CARACTERES} a {USUARIO_MAX_CARACTERES} caracteres: "
+                "letras sin tilde, números, punto o guion"
+            )
+        return usuario
+
+    @field_validator("clave", mode="before")
+    @classmethod
+    def _validar_clave(cls, valor: object) -> str:
+        if not isinstance(valor, str) or len(valor) < CLAVE_MIN_CARACTERES:
+            raise _invalido(f"La contraseña debe tener al menos {CLAVE_MIN_CARACTERES} caracteres")
+        if len(valor) > CLAVE_MAX_CARACTERES:
+            raise _invalido(f"La contraseña no puede superar los {CLAVE_MAX_CARACTERES} caracteres")
+        return valor
+
+
+class Acceso(BaseModel):
+    """Datos para iniciar sesión. Aquí no se explican reglas: o coinciden o no se entra."""
+
+    usuario: str = Field(max_length=100)
+    clave: str = Field(max_length=CLAVE_MAX_CARACTERES)
+
+
+class SesionAbierta(BaseModel):
+    """Quién tiene la sesión iniciada."""
+
+    usuario: str
+
+
 class Gasto(BaseModel):
     """Un gasto guardado, tal como lo devuelve la API."""
 
@@ -129,6 +180,7 @@ class Configuracion(BaseModel):
     categorias: list[str]
     nota_max_caracteres: int
     anio_minimo: int
+    registro_abierto: bool
 
 
 class ErrorDeCampo(BaseModel):

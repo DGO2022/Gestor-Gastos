@@ -49,8 +49,8 @@ class Conexion:
 # --- Esquema -------------------------------------------------------------
 
 
-def _esquema(es_postgres: bool) -> str:
-    """SQL que crea las tablas. Entre un motor y otro solo cambian tres detalles."""
+def _esquema(es_postgres: bool) -> tuple[str, str]:
+    """SQL que crea las tablas y sus índices. Entre motores solo cambian tres detalles."""
     if es_postgres:
         clave = "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY"
         entero = "BIGINT"
@@ -61,17 +61,53 @@ def _esquema(es_postgres: bool) -> str:
         fecha_iso = "fecha GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'"
     # Los montos se guardan en céntimos enteros: sumar decimales con coma flotante
     # da errores de redondeo (0.1 + 0.2 != 0.3) y con dinero eso no es aceptable.
-    # La fecha va como texto ISO (AAAA-MM-DD): se ordena y se filtra igual en los dos motores.
-    return f"""
+    # Las fechas van como texto ISO: se ordenan y se filtran igual en los dos motores.
+    tablas = f"""
+    CREATE TABLE IF NOT EXISTS usuarios (
+        id         {clave},
+        nombre     TEXT NOT NULL UNIQUE,
+        clave_hash TEXT NOT NULL,
+        creado_en  TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sesiones (
+        token_hash TEXT PRIMARY KEY,
+        usuario_id {entero} NOT NULL REFERENCES usuarios (id) ON DELETE CASCADE,
+        caduca_en  TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS gastos (
         id             {clave},
+        usuario_id     {entero} NOT NULL REFERENCES usuarios (id) ON DELETE CASCADE,
         monto_centimos {entero} NOT NULL CHECK (monto_centimos > 0),
         categoria      TEXT NOT NULL,
         fecha          TEXT NOT NULL CHECK ({fecha_iso}),
         nota           TEXT NOT NULL DEFAULT ''
     );
-    CREATE INDEX IF NOT EXISTS idx_gastos_fecha ON gastos (fecha);
     """
+    indices = """
+    CREATE INDEX IF NOT EXISTS idx_gastos_usuario_fecha ON gastos (usuario_id, fecha);
+    CREATE INDEX IF NOT EXISTS idx_sesiones_usuario ON sesiones (usuario_id);
+    """
+    if es_postgres:
+        # En Supabase, las tablas del esquema público se publican también por su API web.
+        # Con la seguridad por filas activada y sin reglas, esa API no puede leer nada;
+        # la app no se ve afectada porque se conecta como dueña de las tablas.
+        indices += """
+    ALTER TABLE usuarios ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE sesiones ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE gastos ENABLE ROW LEVEL SECURITY;
+    """
+    return tablas, indices
+
+
+def _migrar_sqlite(conexion: "Conexion") -> None:
+    """Actualiza un gastos.db creado con la primera versión, que no tenía cuentas."""
+    columnas = {fila["name"] for fila in conexion.ejecutar("PRAGMA table_info(gastos)")}
+    if "usuario_id" not in columnas:
+        # Esos gastos aún no tienen dueño: se asignarán a la primera cuenta que se cree.
+        conexion.ejecutar(
+            "ALTER TABLE gastos ADD COLUMN usuario_id INTEGER"
+            " REFERENCES usuarios (id) ON DELETE CASCADE"
+        )
 
 
 # --- Conexiones ----------------------------------------------------------
@@ -123,6 +159,7 @@ def abrir() -> Iterator[Conexion]:
     # otro dentro de la misma petición. Es seguro porque cada petición tiene la suya.
     cruda = sqlite3.connect(config.ruta_db(), check_same_thread=False)
     cruda.row_factory = sqlite3.Row
+    cruda.execute("PRAGMA foreign_keys = ON")  # SQLite no vigila las claves foráneas si no se pide
     try:
         yield Conexion(cruda, es_postgres=False)
     finally:
@@ -144,7 +181,11 @@ def inicializar() -> None:
     elif not url:
         config.ruta_db().parent.mkdir(parents=True, exist_ok=True)
     with abrir() as conexion:
-        conexion.ejecutar_guion(_esquema(conexion.es_postgres))
+        tablas, indices = _esquema(conexion.es_postgres)
+        conexion.ejecutar_guion(tablas)
+        if not conexion.es_postgres:
+            _migrar_sqlite(conexion)
+        conexion.ejecutar_guion(indices)
         conexion.confirmar()
 
 
@@ -156,7 +197,63 @@ def cerrar() -> None:
         _pool = None
 
 
-# --- Consultas -----------------------------------------------------------
+# --- Cuentas y sesiones --------------------------------------------------
+
+
+def crear_usuario(conexion: Conexion, nombre: str, clave_hash: str, momento: str) -> dict | None:
+    """Crea la cuenta y la devuelve; None si ese nombre ya estaba en uso."""
+    cursor = conexion.ejecutar(
+        "INSERT INTO usuarios (nombre, clave_hash, creado_en) VALUES (?, ?, ?)"
+        " ON CONFLICT (nombre) DO NOTHING",
+        (nombre, clave_hash, momento),
+    )
+    if cursor.rowcount == 0:
+        return None
+    usuario = buscar_usuario(conexion, nombre)
+    # Gastos sin dueño (los de un gastos.db anterior a las cuentas): pasan a esta cuenta.
+    conexion.ejecutar("UPDATE gastos SET usuario_id = ? WHERE usuario_id IS NULL", (usuario["id"],))
+    conexion.confirmar()
+    return usuario
+
+
+def buscar_usuario(conexion: Conexion, nombre: str) -> dict | None:
+    fila = conexion.ejecutar(
+        "SELECT id, nombre, clave_hash FROM usuarios WHERE nombre = ?", (nombre,)
+    ).fetchone()
+    return dict(fila) if fila else None
+
+
+def crear_sesion(
+    conexion: Conexion, usuario_id: int, token_hash: str, momento: str, caduca_en: str
+) -> None:
+    conexion.ejecutar(
+        "DELETE FROM sesiones WHERE caduca_en <= ?", (momento,)
+    )  # limpia las vencidas
+    conexion.ejecutar(
+        "INSERT INTO sesiones (token_hash, usuario_id, caduca_en) VALUES (?, ?, ?)",
+        (token_hash, usuario_id, caduca_en),
+    )
+    conexion.confirmar()
+
+
+def usuario_de_sesion(conexion: Conexion, token_hash: str, momento: str) -> dict | None:
+    """La cuenta dueña de una sesión que siga vigente; None si no existe o ya caducó."""
+    fila = conexion.ejecutar(
+        "SELECT usuarios.id, usuarios.nombre FROM sesiones"
+        " JOIN usuarios ON usuarios.id = sesiones.usuario_id"
+        " WHERE sesiones.token_hash = ? AND sesiones.caduca_en > ?",
+        (token_hash, momento),
+    ).fetchone()
+    return dict(fila) if fila else None
+
+
+def borrar_sesion(conexion: Conexion, token_hash: str) -> None:
+    conexion.ejecutar("DELETE FROM sesiones WHERE token_hash = ?", (token_hash,))
+    conexion.confirmar()
+
+
+# --- Gastos --------------------------------------------------------------
+# Todas las consultas llevan el usuario: nadie puede ver ni tocar gastos ajenos.
 
 _COLUMNAS = "id, monto_centimos, categoria, fecha, nota"
 
@@ -177,55 +274,63 @@ def _a_fila(gasto: GastoEntrada) -> tuple[int, str, str, str]:
     return int(gasto.monto * 100), gasto.categoria, gasto.fecha.isoformat(), gasto.nota
 
 
-def _filtro_mes(mes: str | None) -> tuple[str, tuple[str, ...]]:
-    """Condición SQL para quedarse con un mes "AAAA-MM" (o con todo si no se indica)."""
+def _filtro(usuario_id: int, mes: str | None) -> tuple[str, tuple]:
+    """Condición SQL: los gastos de un usuario y, si se indica, de un mes "AAAA-MM"."""
     if mes is None:
-        return "", ()
+        return " WHERE usuario_id = ?", (usuario_id,)
     # Las fechas ISO se ordenan igual como texto que como fecha, y así se usa el índice.
-    return " WHERE fecha BETWEEN ? AND ?", (f"{mes}-01", f"{mes}-31")
+    return " WHERE usuario_id = ? AND fecha BETWEEN ? AND ?", (usuario_id, f"{mes}-01", f"{mes}-31")
 
 
-def listar_gastos(conexion: Conexion, mes: str | None = None) -> list[dict]:
+def listar_gastos(conexion: Conexion, usuario_id: int, mes: str | None = None) -> list[dict]:
     """Gastos del más reciente al más antiguo, opcionalmente de un solo mes."""
-    donde, parametros = _filtro_mes(mes)
+    donde, parametros = _filtro(usuario_id, mes)
     filas = conexion.ejecutar(
         f"SELECT {_COLUMNAS} FROM gastos{donde} ORDER BY fecha DESC, id DESC", parametros
     )
     return [_a_gasto(fila) for fila in filas]
 
 
-def obtener_gasto(conexion: Conexion, gasto_id: int) -> dict | None:
-    fila = conexion.ejecutar(f"SELECT {_COLUMNAS} FROM gastos WHERE id = ?", (gasto_id,)).fetchone()
+def obtener_gasto(conexion: Conexion, usuario_id: int, gasto_id: int) -> dict | None:
+    fila = conexion.ejecutar(
+        f"SELECT {_COLUMNAS} FROM gastos WHERE id = ? AND usuario_id = ?", (gasto_id, usuario_id)
+    ).fetchone()
     return _a_gasto(fila) if fila else None
 
 
-def crear_gasto(conexion: Conexion, gasto: GastoEntrada) -> dict:
+def crear_gasto(conexion: Conexion, usuario_id: int, gasto: GastoEntrada) -> dict:
     gasto_id = conexion.insertar(
-        "INSERT INTO gastos (monto_centimos, categoria, fecha, nota) VALUES (?, ?, ?, ?)",
-        _a_fila(gasto),
+        "INSERT INTO gastos (usuario_id, monto_centimos, categoria, fecha, nota)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (usuario_id, *_a_fila(gasto)),
     )
     conexion.confirmar()
-    return obtener_gasto(conexion, gasto_id)
+    return obtener_gasto(conexion, usuario_id, gasto_id)
 
 
-def actualizar_gasto(conexion: Conexion, gasto_id: int, gasto: GastoEntrada) -> dict | None:
-    """Reemplaza los datos del gasto. Devuelve None si ese id no existe."""
+def actualizar_gasto(
+    conexion: Conexion, usuario_id: int, gasto_id: int, gasto: GastoEntrada
+) -> dict | None:
+    """Reemplaza los datos del gasto. Devuelve None si no existe o es de otra persona."""
     cursor = conexion.ejecutar(
-        "UPDATE gastos SET monto_centimos = ?, categoria = ?, fecha = ?, nota = ? WHERE id = ?",
-        (*_a_fila(gasto), gasto_id),
+        "UPDATE gastos SET monto_centimos = ?, categoria = ?, fecha = ?, nota = ?"
+        " WHERE id = ? AND usuario_id = ?",
+        (*_a_fila(gasto), gasto_id, usuario_id),
     )
     conexion.confirmar()
-    return obtener_gasto(conexion, gasto_id) if cursor.rowcount else None
+    return obtener_gasto(conexion, usuario_id, gasto_id) if cursor.rowcount else None
 
 
-def borrar_gasto(conexion: Conexion, gasto_id: int) -> bool:
-    """Borra el gasto. Devuelve False si ese id no existe."""
-    cursor = conexion.ejecutar("DELETE FROM gastos WHERE id = ?", (gasto_id,))
+def borrar_gasto(conexion: Conexion, usuario_id: int, gasto_id: int) -> bool:
+    """Borra el gasto. Devuelve False si no existe o es de otra persona."""
+    cursor = conexion.ejecutar(
+        "DELETE FROM gastos WHERE id = ? AND usuario_id = ?", (gasto_id, usuario_id)
+    )
     conexion.confirmar()
     return cursor.rowcount > 0
 
 
-def resumen_mensual(conexion: Conexion, anio: int) -> list[dict]:
+def resumen_mensual(conexion: Conexion, usuario_id: int, anio: int) -> list[dict]:
     """Total y número de gastos de cada mes del año: siempre 12 meses, con ceros si no hubo."""
     resumen = {f"{anio:04d}-{mes:02d}": {"total": 0.0, "cantidad": 0} for mes in range(1, 13)}
     filas = conexion.ejecutar(
@@ -234,19 +339,21 @@ def resumen_mensual(conexion: Conexion, anio: int) -> list[dict]:
                CAST(SUM(monto_centimos) AS BIGINT) AS centimos,
                COUNT(*) AS cantidad
         FROM gastos
-        WHERE fecha BETWEEN ? AND ?
+        WHERE usuario_id = ? AND fecha BETWEEN ? AND ?
         GROUP BY substr(fecha, 1, 7)
         """,
-        (f"{anio:04d}-01-01", f"{anio:04d}-12-31"),
+        (usuario_id, f"{anio:04d}-01-01", f"{anio:04d}-12-31"),
     )
     for fila in filas:
         resumen[fila["mes"]] = {"total": fila["centimos"] / 100, "cantidad": fila["cantidad"]}
     return [{"mes": mes, **datos} for mes, datos in resumen.items()]
 
 
-def resumen_por_categoria(conexion: Conexion, mes: str | None = None) -> list[dict]:
+def resumen_por_categoria(
+    conexion: Conexion, usuario_id: int, mes: str | None = None
+) -> list[dict]:
     """Total y número de gastos por categoría, de mayor a menor gasto."""
-    donde, parametros = _filtro_mes(mes)
+    donde, parametros = _filtro(usuario_id, mes)
     filas = conexion.ejecutar(
         "SELECT categoria, CAST(SUM(monto_centimos) AS BIGINT) AS centimos, COUNT(*) AS cantidad"
         f" FROM gastos{donde} GROUP BY categoria ORDER BY centimos DESC, categoria",

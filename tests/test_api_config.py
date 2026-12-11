@@ -14,7 +14,12 @@ def test_config_expone_las_reglas_que_necesita_la_web(cliente):
         "categorias": list(CATEGORIAS),
         "nota_max_caracteres": 200,
         "anio_minimo": 2000,
+        "registro_abierto": True,
     }
+
+
+def test_config_se_puede_leer_sin_iniciar_sesion(anonimo):
+    assert anonimo.get("/api/config").status_code == 200
 
 
 @pytest.mark.parametrize(

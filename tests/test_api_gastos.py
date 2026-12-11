@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from tests.conftest import CLAVE
 
 # --- crear ---------------------------------------------------------------
 
@@ -48,8 +49,9 @@ def test_el_monto_se_guarda_en_centimos_exactos(crear, conexion, monto, centimos
 def test_los_gastos_siguen_ahi_al_reiniciar_la_app(crear):
     creado = crear(nota="Persistente")
 
-    with TestClient(app) as otra_sesion:
-        assert otra_sesion.get("/api/gastos").json() == [creado]
+    with TestClient(app) as tras_reiniciar:
+        tras_reiniciar.post("/api/sesion", json={"usuario": "ana", "clave": CLAVE})
+        assert tras_reiniciar.get("/api/gastos").json() == [creado]
 
 
 # --- validación por HTTP -------------------------------------------------
@@ -98,7 +100,7 @@ def test_un_cuerpo_que_no_es_un_objeto_json_devuelve_422(cliente, peticion):
         "detail": [
             {
                 "campo": "cuerpo",
-                "mensaje": "Se esperaba un objeto JSON con monto, categoria, fecha y nota",
+                "mensaje": "Se esperaba un objeto JSON con los datos",
             }
         ]
     }
