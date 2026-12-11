@@ -12,9 +12,14 @@ services:
     # hace que la app sepa que la conexión original era cifrada (cookie Secure).
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'
     healthCheckPath: /api/salud
-    autoDeployTrigger: checksPass  # despliega cada push a main, solo si pasan los tests de GitHub
+    # Lo publica GitHub Actions (paso "publicar" de .github/workflows/tests.yml) cuando las
+    # pruebas pasan en main, con el Deploy Hook de Render. Render no lo hace por su cuenta:
+    # así no hay dos publicaciones del mismo cambio.
+    autoDeployTrigger: "off"
     envVars:
       - key: DATABASE_URL
         sync: false  # secreto: Render lo pide al crear el Blueprint
       - key: GASTOS_MONEDA
         value: S/
+      - key: GASTOS_ADMIN
+        sync: false  # cuenta que será la primera administradora (ver README)

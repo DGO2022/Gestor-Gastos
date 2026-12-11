@@ -30,3 +30,25 @@ jobs:
         run: pytest -q
         env:
           GASTOS_TEST_POSTGRES: ${{ matrix.base-de-datos == 'postgres' && 'postgresql://postgres:postgres@localhost:5432/gastos_test' || '' }}
+
+  # Publica en Render cuando llega algo a main y las pruebas de arriba pasan en los dos motores.
+  # Usa el "Deploy Hook" de Render, guardado como secreto del repositorio: nunca va en el código.
+  publicar:
+    needs: tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publicar-en-render
+      cancel-in-progress: false
+    steps:
+      - name: Avisar a Render
+        env:
+          DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$DEPLOY_HOOK" ]; then
+            echo "::notice::Falta el secreto RENDER_DEPLOY_HOOK_URL: no se publica en Render (ver README)."
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 30 --retry 3 --retry-all-errors \
+            --request POST "$DEPLOY_HOOK" > /dev/null
+          echo "Render recibió el aviso y está publicando la versión nueva."
