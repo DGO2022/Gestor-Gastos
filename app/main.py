@@ -13,8 +13,11 @@ from app import config, db, esquemas, seguridad
 from app.config import ANIO_MINIMO
 from app.esquemas import (
     Acceso,
+    CambiosDeCuenta,
     Configuracion,
+    Cuenta,
     CuentaNueva,
+    CuentaNuevaAdmin,
     DatosInvalidos,
     Gasto,
     GastoEntrada,
@@ -64,7 +67,18 @@ def usuario_actual(peticion: Request, conexion: Conexion) -> dict:
 
 
 Usuario = Annotated[dict, Depends(usuario_actual)]  # exige sesión iniciada
+
+
+def administrador_actual(usuario: Usuario) -> dict:
+    """La cuenta con sesión iniciada, si es administradora. Si no, responde 403."""
+    if not usuario["es_admin"]:
+        raise HTTPException(status_code=403, detail="Solo un administrador puede gestionar cuentas")
+    return usuario
+
+
+Admin = Annotated[dict, Depends(administrador_actual)]  # exige sesión de administrador
 IdGasto = Annotated[int, Path(ge=1, le=2**63 - 1)]  # el mayor entero que admite la base de datos
+IdCuenta = Annotated[int, Path(ge=1, le=2**63 - 1)]
 Mes = Annotated[
     str | None,
     Query(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$", description="Mes en formato AAAA-MM"),
@@ -92,6 +106,8 @@ CUERPO = "cuerpo"
 MENSAJES = {
     CUERPO: "Se esperaba un objeto JSON con los datos",
     "gasto_id": "El id del gasto debe ser un número entero positivo",
+    "cuenta_id": "El id de la cuenta debe ser un número entero positivo",
+    "pasar_gastos": "Indica true o false",
     "mes": "El mes debe tener el formato AAAA-MM",
     "anio": f"El año debe ser un número entre {ANIO_MINIMO} y 9999",
 }
@@ -167,7 +183,11 @@ def _abrir_sesion(
         samesite="lax",  # no viaja en peticiones lanzadas desde otras webs (CSRF)
         secure=peticion.url.scheme == "https",  # en producción, solo por conexión cifrada
     )
-    return {"usuario": usuario["nombre"]}
+    return _sesion(usuario)
+
+
+def _sesion(usuario: dict) -> dict:
+    return {"usuario": usuario["nombre"], "es_admin": usuario["es_admin"]}
 
 
 @app.post("/api/cuentas", response_model=SesionAbierta, status_code=201)
@@ -206,8 +226,8 @@ def iniciar_sesion(acceso: Acceso, peticion: Request, respuesta: Response, conex
 
 @app.get("/api/sesion", response_model=SesionAbierta)
 def sesion_actual(usuario: Usuario):
-    """Dice quién tiene la sesión iniciada (o 401 si nadie)."""
-    return {"usuario": usuario["nombre"]}
+    """Dice quién tiene la sesión iniciada (o 401 si nadie) y si es administrador."""
+    return _sesion(usuario)
 
 
 @app.delete("/api/sesion", status_code=204)
@@ -216,6 +236,109 @@ def cerrar_sesion(peticion: Request, respuesta: Response, conexion: Conexion) ->
     if token:
         db.borrar_sesion(conexion, seguridad.huella(token))
     respuesta.delete_cookie(COOKIE_DE_SESION)
+
+
+# --- Administración de cuentas (solo administradores) --------------------
+
+NOMBRE_EN_USO = {"campo": "usuario", "mensaje": "Ese nombre de usuario ya está en uso"}
+
+
+def _conflicto(mensaje: str) -> HTTPException:
+    return HTTPException(status_code=409, detail=mensaje)
+
+
+def _a_cuenta(cuenta: dict) -> dict:
+    return {
+        "id": cuenta["id"],
+        "usuario": cuenta["nombre"],
+        "es_admin": cuenta["es_admin"],
+        "creado_en": cuenta["creado_en"],
+        "gastos": cuenta["gastos"],
+    }
+
+
+def _cuenta_o_404(conexion: db.Conexion, cuenta_id: int) -> dict:
+    cuenta = db.obtener_cuenta(conexion, cuenta_id)
+    if cuenta is None:
+        raise HTTPException(status_code=404, detail="Cuenta no encontrada")
+    return cuenta
+
+
+@app.get("/api/admin/cuentas", response_model=list[Cuenta])
+def listar_cuentas(_: Admin, conexion: Conexion):
+    """Todas las cuentas, con su rol y cuántos gastos tienen (no cuáles)."""
+    return [_a_cuenta(cuenta) for cuenta in db.listar_cuentas(conexion)]
+
+
+@app.post("/api/admin/cuentas", response_model=Cuenta, status_code=201)
+def crear_cuenta_como_admin(cuenta: CuentaNuevaAdmin, _: Admin, conexion: Conexion):
+    """Crea una cuenta sin cambiar la sesión. Funciona aunque el registro esté cerrado."""
+    usuario = db.crear_usuario(
+        conexion,
+        cuenta.usuario,
+        seguridad.hash_de_clave(cuenta.clave),
+        ahora().isoformat(),
+        es_admin=cuenta.es_admin,
+    )
+    if usuario is None:
+        return _respuesta_422(NOMBRE_EN_USO)
+    return _a_cuenta(db.obtener_cuenta(conexion, usuario["id"]))
+
+
+@app.patch("/api/admin/cuentas/{cuenta_id}", response_model=Cuenta)
+def editar_cuenta(
+    cuenta_id: IdCuenta,
+    cambios: CambiosDeCuenta,
+    admin: Admin,
+    peticion: Request,
+    conexion: Conexion,
+):
+    """Cambia el nombre, la contraseña o el rol. Lo que no se envía queda igual."""
+    cuenta = _cuenta_o_404(conexion, cuenta_id)
+    if cambios.es_admin is False and cuenta["es_admin"] and cuenta["id"] == admin["id"]:
+        raise _conflicto(
+            "No puedes quitarte a ti mismo el rol de administrador; pídeselo a otro administrador"
+        )
+    clave_hash = seguridad.hash_de_clave(cambios.clave) if cambios.clave is not None else None
+    try:
+        cuenta = db.actualizar_cuenta(
+            conexion, cuenta_id, cambios.usuario, clave_hash, cambios.es_admin
+        )
+    except db.NombreEnUso:
+        return _respuesta_422(NOMBRE_EN_USO)
+    except db.UltimoAdministrador:
+        raise _conflicto("Debe quedar al menos un administrador") from None
+    if cuenta is None:  # la borraron mientras tanto
+        raise HTTPException(status_code=404, detail="Cuenta no encontrada")
+    if clave_hash is not None:
+        # Con la contraseña nueva, quien conociera la vieja deja de tener acceso. Si el
+        # administrador cambia la suya, conserva la sesión desde la que lo hace.
+        token = peticion.cookies.get(COOKIE_DE_SESION)
+        actual = seguridad.huella(token) if token and cuenta_id == admin["id"] else None
+        db.cerrar_sesiones_de(conexion, cuenta_id, salvo=actual)
+        freno.olvidar(cuenta["nombre"])
+    return _a_cuenta(cuenta)
+
+
+@app.delete("/api/admin/cuentas/{cuenta_id}", status_code=204)
+def borrar_cuenta(
+    cuenta_id: IdCuenta,
+    admin: Admin,
+    conexion: Conexion,
+    pasar_gastos: Annotated[
+        bool, Query(description="true: sus gastos pasan a la cuenta de quien la borra")
+    ] = False,
+) -> None:
+    """Borra la cuenta y sus sesiones. Sus gastos se borran o pasan a quien la borra."""
+    cuenta = _cuenta_o_404(conexion, cuenta_id)
+    if cuenta["id"] == admin["id"]:
+        raise _conflicto("No puedes borrar la cuenta con la que has entrado")
+    try:
+        borrada = db.borrar_cuenta(conexion, cuenta_id, admin["id"] if pasar_gastos else None)
+    except db.UltimoAdministrador:
+        raise _conflicto("Debe quedar al menos un administrador") from None
+    if not borrada:
+        raise HTTPException(status_code=404, detail="Cuenta no encontrada")
 
 
 # --- Gastos (siempre los de quien tiene la sesión) -----------------------

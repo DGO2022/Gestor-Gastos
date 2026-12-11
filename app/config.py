@@ -62,3 +62,12 @@ def moneda() -> str:
 def registro_abierto() -> bool:
     """Si se pueden crear cuentas nuevas. Se cierra con GASTOS_REGISTRO=cerrado."""
     return os.environ.get("GASTOS_REGISTRO", "").strip().lower() != "cerrado"
+
+
+def admin_inicial() -> str | None:
+    """Cuenta que se vuelve administradora al arrancar (variable GASTOS_ADMIN).
+
+    Sirve para tener el primer administrador sin tocar la base de datos a mano. Solo
+    actúa mientras no haya ningún administrador.
+    """
+    return os.environ.get("GASTOS_ADMIN", "").strip().lower() or None

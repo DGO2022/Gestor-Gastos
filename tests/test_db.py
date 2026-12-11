@@ -36,6 +36,18 @@ def test_inicializar_dos_veces_no_borra_datos(conexion, ana):
     assert conexion.ejecutar("SELECT COUNT(*) AS n FROM gastos").fetchone()["n"] == 1
 
 
+def test_una_base_anterior_a_los_roles_se_actualiza_sin_perder_cuentas(conexion, ana):
+    """Las cuentas creadas antes de existir los roles siguen ahí, sin ser administradoras."""
+    conexion.ejecutar("ALTER TABLE usuarios DROP COLUMN es_admin")
+    conexion.confirmar()
+
+    db.inicializar()
+    db.inicializar()  # arrancar otra vez no debe romper nada
+
+    usuario = db.buscar_usuario(conexion, "ana")
+    assert (usuario["id"], usuario["es_admin"]) == (ana, False)
+
+
 @solo_sqlite
 def test_crea_la_carpeta_del_archivo_sqlite_si_no_existe(tmp_path, monkeypatch):
     ruta = tmp_path / "datos" / "nuevos" / "gastos.db"
