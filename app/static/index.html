@@ -13,6 +13,12 @@
 <body>
   <header class="cabecera">
     <h1>Gestor de gastos</h1>
+    <!-- Solo lo ven los administradores: cambia entre sus gastos y el panel de cuentas. -->
+    <nav class="vistas" id="vistas" aria-label="Secciones" data-activa="gastos" hidden>
+      <span class="indicador" aria-hidden="true"></span>
+      <button type="button" class="vista" id="vista-gastos" aria-current="page">Mis gastos</button>
+      <button type="button" class="vista" id="vista-cuentas">Cuentas</button>
+    </nav>
     <div class="cuenta" id="cuenta" hidden>
       <span id="nombre-usuario"></span>
       <button type="button" id="salir" class="enlace">Cerrar sesión</button>
@@ -137,6 +143,110 @@
       <p class="vacio" id="vacio-gastos" hidden>Aún no hay gastos en este mes.</p>
     </section>
   </main>
+
+  <main id="admin" aria-labelledby="titulo-admin" hidden>
+    <header class="encabezado">
+      <h2 id="titulo-admin">Cuentas</h2>
+      <p class="subtitulo">Crea, edita y borra las cuentas que pueden entrar. Los gastos de cada cuenta
+        siguen siendo privados: aquí solo ves cuántos tiene.</p>
+    </header>
+
+    <section class="tarjeta" aria-labelledby="titulo-nueva-cuenta">
+      <h3 id="titulo-nueva-cuenta">Nueva cuenta</h3>
+      <form id="form-nueva-cuenta" class="form-cuenta" novalidate>
+        <div class="campo">
+          <label for="nc-usuario">Usuario</label>
+          <input id="nc-usuario" type="text" autocomplete="off" autocapitalize="none"
+                 spellcheck="false" aria-describedby="error-nc-usuario">
+          <p class="error" id="error-nc-usuario"></p>
+        </div>
+        <div class="campo">
+          <label for="nc-clave">Contraseña</label>
+          <input id="nc-clave" type="password" autocomplete="new-password" aria-describedby="error-nc-clave">
+          <p class="error" id="error-nc-clave"></p>
+        </div>
+        <div class="campo campo-interruptor">
+          <label class="interruptor" for="nc-es_admin">
+            <input id="nc-es_admin" type="checkbox" role="switch" aria-describedby="error-nc-es_admin">
+            <span class="pista" aria-hidden="true"></span>
+            Administrador
+          </label>
+          <p class="error" id="error-nc-es_admin"></p>
+        </div>
+        <div class="acciones">
+          <button type="submit" id="crear-cuenta" class="boton primario">Crear cuenta</button>
+          <p id="aviso-nueva-cuenta" class="aviso" role="status"></p>
+        </div>
+      </form>
+    </section>
+
+    <section class="tarjeta" aria-labelledby="titulo-cuentas">
+      <h3 id="titulo-cuentas">Todas las cuentas</h3>
+      <p id="aviso-cuentas" class="aviso" role="status"></p>
+      <div class="tabla-contenedor">
+        <table id="tabla-cuentas">
+          <thead>
+            <tr>
+              <th scope="col">Usuario</th>
+              <th scope="col">Rol</th>
+              <th scope="col" class="numero">Gastos</th>
+              <th scope="col">Creada</th>
+              <th scope="col" aria-label="Acciones"></th>
+            </tr>
+          </thead>
+          <tbody id="lista-cuentas"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="dialogo-editar" aria-labelledby="titulo-editar">
+    <form id="form-editar" novalidate>
+      <h2 id="titulo-editar">Editar cuenta</h2>
+      <div class="campo">
+        <label for="ed-usuario">Usuario</label>
+        <input id="ed-usuario" type="text" autocomplete="off" autocapitalize="none"
+               spellcheck="false" aria-describedby="error-ed-usuario">
+        <p class="error" id="error-ed-usuario"></p>
+      </div>
+      <div class="campo">
+        <label for="ed-clave">Contraseña nueva <span class="opcional">(opcional)</span></label>
+        <input id="ed-clave" type="password" autocomplete="new-password"
+               placeholder="Déjala vacía para no cambiarla" aria-describedby="error-ed-clave">
+        <p class="error" id="error-ed-clave"></p>
+      </div>
+      <div class="campo campo-interruptor">
+        <label class="interruptor" for="ed-es_admin">
+          <input id="ed-es_admin" type="checkbox" role="switch" aria-describedby="error-ed-es_admin">
+          <span class="pista" aria-hidden="true"></span>
+          Administrador
+        </label>
+        <p class="error" id="error-ed-es_admin"></p>
+      </div>
+      <p id="aviso-editar" class="aviso" role="status"></p>
+      <div class="botones-dialogo">
+        <button type="button" class="boton" data-cerrar>Cancelar</button>
+        <button type="submit" id="guardar-cuenta" class="boton primario">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dialogo-borrar" aria-labelledby="titulo-borrar" aria-describedby="detalle-borrar">
+    <form id="form-borrar">
+      <h2 id="titulo-borrar">¿Borrar la cuenta?</h2>
+      <p id="detalle-borrar" class="detalle-dialogo"></p>
+      <label class="interruptor" id="opcion-pasar" for="pasar-gastos">
+        <input id="pasar-gastos" type="checkbox" role="switch">
+        <span class="pista" aria-hidden="true"></span>
+        <span id="texto-pasar">Pasar sus gastos a mi cuenta</span>
+      </label>
+      <p id="aviso-borrar" class="aviso" role="status"></p>
+      <div class="botones-dialogo">
+        <button type="button" class="boton" data-cerrar>Cancelar</button>
+        <button type="submit" id="confirmar-borrar" class="boton peligro">Borrar cuenta</button>
+      </div>
+    </form>
+  </dialog>
 
   <footer class="pie">
     <p>Tus gastos son privados: solo los ves tú, con tu cuenta.</p>
