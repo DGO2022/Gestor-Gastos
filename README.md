@@ -33,6 +33,7 @@ La primera vez tarda unos segundos: crea un entorno virtual (`.venv`) e instala 
 ## Qué hace
 
 - **Cuentas de usuario:** registro e inicio de sesión; los gastos de cada cuenta son privados.
+- **Administración de cuentas:** quien es administrador usa la app con sus propios gastos y, además, tiene una sección **Cuentas** para crear, editar (nombre, contraseña, rol) y borrar cuentas.
 - **Registrar** gastos con monto, categoría, fecha y nota.
 - **Editar y borrar** cualquier gasto (el borrado pide confirmación).
 - **Total del mes** y navegación entre meses.
@@ -74,7 +75,22 @@ Navegador ──https──> Render (FastAPI: web + API) ──> Supabase (Postg
 2. **Servidor (Render).** Pulsa el botón **Deploy to Render** de arriba (o *New → Blueprint* y elige este repo). Render lee [`render.yaml`](render.yaml), te pide `DATABASE_URL`: pega la URI del paso 1 y pulsa **Apply**.
 3. En 2–3 minutos la app queda en `https://gestor-gastos-xxxx.onrender.com`. Crea tu cuenta y listo. Las tablas se crean solas al arrancar.
 
-Después, cada `git push` a `main` se despliega solo, **pero únicamente si pasan los tests** de GitHub Actions ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)), que corren contra SQLite y contra PostgreSQL.
+### Publicación automática al llegar a `main`
+
+Cada cambio que llega a `main` se publica solo en Render, **pero únicamente si pasan los tests** de GitHub Actions ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)), que corren contra SQLite y contra PostgreSQL. Cuando pasan, el paso `publicar` avisa a Render con su *Deploy Hook*. Se configura una sola vez:
+
+1. En Render, abre el servicio `gestor-gastos` → **Settings** → **Deploy Hook** y copia la URL. Es secreta: quien la tenga puede lanzar publicaciones.
+2. En GitHub, en este repositorio → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**. Nombre: `RENDER_DEPLOY_HOOK_URL`. Valor: la URL del paso 1.
+
+Sin ese secreto, el paso se salta sin fallar. Si alguna vez la URL se filtra, en Render puedes generar una nueva (*Regenerate*) y actualizar el secreto.
+
+### Primer administrador
+
+1. Entra a la app y crea tu cuenta (por ejemplo, `david`).
+2. En Render → servicio `gestor-gastos` → **Environment**, añade `GASTOS_ADMIN` con ese nombre de usuario y guarda. Render reinicia la app y, al arrancar, esa cuenta pasa a ser administradora.
+3. Vuelve a entrar: arriba aparece el selector **Mis gastos | Cuentas**.
+
+Crea la cuenta **antes** de poner la variable: si la variable nombra una cuenta que aún no existe, nadie la obtiene registrándose después con ese nombre. La variable solo actúa mientras no hay ningún administrador; después puedes renombrar tu cuenta, cambiar tu contraseña o nombrar a otros administradores desde el panel. Si ya tienes tus cuentas, puedes cerrar el registro público con `GASTOS_REGISTRO=cerrado`: desde el panel se pueden seguir creando.
 
 **Límites del plan gratuito:**
 
@@ -87,7 +103,8 @@ Después, cada `git push` a `main` se despliega solo, **pero únicamente si pasa
 | --- | --- | --- |
 | `DATABASE_URL` | PostgreSQL de producción. Si no está, se usa SQLite | (vacía) |
 | `GASTOS_MONEDA` | Símbolo de moneda | `S/` |
-| `GASTOS_REGISTRO` | `cerrado` impide crear cuentas nuevas (las existentes siguen entrando) | abierto |
+| `GASTOS_REGISTRO` | `cerrado` impide crear cuentas nuevas desde la pantalla de acceso (los administradores sí pueden) | abierto |
+| `GASTOS_ADMIN` | Cuenta que pasa a ser la primera administradora al arrancar (ver arriba) | (vacía) |
 | `GASTOS_DB` | Ruta del archivo SQLite en local | `gastos.db` |
 
 ## Seguridad
@@ -96,6 +113,9 @@ Después, cada `git push` a `main` se despliega solo, **pero únicamente si pasa
 - Sesión en cookie `HttpOnly`, `SameSite=Lax` y `Secure` en https, válida 30 días. En la base solo se guarda la huella SHA-256 del token.
 - Tras 10 intentos fallidos, la cuenta queda bloqueada 15 minutos.
 - Cada consulta filtra por usuario: los gastos ajenos responden 404, como si no existieran.
+- El panel de cuentas solo responde a administradores (`403` para el resto). Muestra cuántos gastos tiene cada cuenta, nunca cuáles.
+- Nadie puede borrarse ni quitarse el rol a sí mismo, y la base de datos impide quedarse sin administradores.
+- Cambiar la contraseña de una cuenta cierra todas sus sesiones abiertas.
 - En Supabase, la seguridad por filas (RLS) cierra las tablas a su API pública.
 - Cabeceras `X-Frame-Options`, `X-Content-Type-Options`, HSTS y CSP que solo permite archivos del propio servidor.
 
@@ -133,7 +153,7 @@ Documentación interactiva en <http://127.0.0.1:8000/docs> (necesita internet pa
 | --- | --- | --- |
 | `POST` | `/api/cuentas` | Crea una cuenta e inicia sesión |
 | `POST` | `/api/sesion` | Inicia sesión |
-| `GET` | `/api/sesion` | Quién tiene la sesión iniciada |
+| `GET` | `/api/sesion` | Quién tiene la sesión iniciada y si es administrador |
 | `DELETE` | `/api/sesion` | Cierra la sesión |
 | `GET` | `/api/gastos?mes=AAAA-MM` | Lista los gastos, del más reciente al más antiguo (`mes` es opcional) |
 | `POST` | `/api/gastos` | Crea un gasto |
@@ -142,6 +162,10 @@ Documentación interactiva en <http://127.0.0.1:8000/docs> (necesita internet pa
 | `DELETE` | `/api/gastos/{id}` | Borra un gasto |
 | `GET` | `/api/resumen/mensual?anio=AAAA` | Total de cada uno de los 12 meses del año |
 | `GET` | `/api/resumen/categorias?mes=AAAA-MM` | Total por categoría, de mayor a menor |
+| `GET` | `/api/admin/cuentas` | Lista las cuentas (solo administradores) |
+| `POST` | `/api/admin/cuentas` | Crea una cuenta, opcionalmente administradora |
+| `PATCH` | `/api/admin/cuentas/{id}` | Cambia nombre, contraseña o rol (lo que no se envía queda igual) |
+| `DELETE` | `/api/admin/cuentas/{id}?pasar_gastos=true` | Borra la cuenta; con `pasar_gastos=true` sus gastos pasan a la tuya, si no se borran |
 | `GET` | `/api/config` | Moneda, categorías y límites que usa la web |
 | `GET` | `/api/salud` | Comprueba que el servidor responde |
 
@@ -171,7 +195,7 @@ Windows:
 .venv\Scripts\python -m pytest
 ```
 
-Son casi 300 tests que cubren validaciones, cuentas y sesiones, aislamiento entre usuarios, la API completa, los resúmenes, la base de datos y la web. Cada test usa una base temporal: nunca tocan tus datos. Para correrlos también contra PostgreSQL:
+Son unos 350 tests que cubren validaciones, cuentas y sesiones, roles y permisos, aislamiento entre usuarios, la API completa, los resúmenes, la base de datos y la web. Cada test usa una base temporal: nunca tocan tus datos. Para correrlos también contra PostgreSQL:
 
 ```bash
 GASTOS_TEST_POSTGRES=postgresql://usuario:clave@localhost:5432/gastos_test pytest
