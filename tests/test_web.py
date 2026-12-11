@@ -67,3 +67,18 @@ def test_salud_comprueba_tambien_la_base_de_datos(anonimo):
 
     assert respuesta.status_code == 200
     assert respuesta.json() == {"estado": "ok"}
+
+
+def test_cada_elemento_que_busca_el_script_existe_en_la_pagina():
+    """Un id mal escrito en app.js rompería la web sin que lo notara ningún otro test."""
+    script = (CARPETA_WEB / "app.js").read_text(encoding="utf-8")
+    buscados = set(re.findall(r'\$\("([^"]+)"\)', script))
+    existentes = set(re.findall(r'id="([^"]+)"', INDEX))
+
+    assert buscados
+    assert buscados - existentes == set()
+
+
+def test_la_pagina_tiene_el_panel_de_cuentas_oculto_al_cargar():
+    assert re.search(r'<main id="admin"[^>]*hidden', INDEX)
+    assert re.search(r'<nav class="vistas"[^>]*hidden', INDEX)

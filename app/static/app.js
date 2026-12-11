@@ -5,6 +5,10 @@
 const $ = (id) => document.getElementById(id);
 
 const estado = {
+  usuario: "", // quien tiene la sesión iniciada
+  esAdmin: false,
+  vista: "gastos", // "gastos" o "cuentas" (esta solo para administradores)
+  cuentas: [], // cuentas del panel de administración
   moneda: "",
   mesMinimo: "2000-01",
   mes: mesDeHoy(), // mes que se muestra, "AAAA-MM"
@@ -152,6 +156,36 @@ function mostrarError(error) {
   document.querySelector("#formulario [aria-invalid='true']")?.focus();
 }
 
+/**
+ * Lo mismo para cualquier otro formulario: cada id de campo lleva un prefijo ("nc-", "ed-")
+ * y su error va en "error-<prefijo><campo>". Lo que no es de un campo va a `aviso`.
+ */
+function mostrarErrorEn(formulario, prefijo, aviso, error) {
+  if (!(error instanceof ErrorDeApi)) throw error;
+  if (error.estadoHttp === 401) return;
+  const generales = [];
+  for (const { campo, mensaje } of error.campos) {
+    const destino = $(`error-${prefijo}${campo}`);
+    if (destino) {
+      destino.textContent = mensaje;
+      $(`${prefijo}${campo}`).setAttribute("aria-invalid", "true");
+    } else {
+      generales.push(mensaje);
+    }
+  }
+  aviso.textContent = generales.length ? generales.join(" ") : error.message;
+  aviso.className = "aviso error";
+  formulario.querySelector("[aria-invalid='true']")?.focus();
+}
+
+function limpiarFormulario(formulario, aviso) {
+  for (const nodo of formulario.querySelectorAll(".error")) nodo.textContent = "";
+  for (const nodo of formulario.querySelectorAll("[aria-invalid]"))
+    nodo.removeAttribute("aria-invalid");
+  aviso.textContent = "";
+  aviso.className = "aviso";
+}
+
 // --- Pintar ----------------------------------------------------------------
 
 /** Crea un elemento. El texto siempre entra por textContent: nunca se interpreta como HTML. */
@@ -175,7 +209,8 @@ function pintarMes(resumenDelMes) {
     void $("total-mes").offsetWidth;
     $("total-mes").classList.add("cambio");
   }
-  $("total-detalle").textContent = `${cuantosGastos(resumenDelMes.cantidad)} en ${nombreDeMes(estado.mes)}`;
+  $("total-detalle").textContent =
+    `${cuantosGastos(resumenDelMes.cantidad)} en ${nombreDeMes(estado.mes)}`;
 }
 
 function pintarGastos() {
@@ -189,7 +224,11 @@ function filaDeGasto(gasto) {
   const editar = el("button", { type: "button", className: "enlace", textContent: "Editar" });
   editar.setAttribute("aria-label", `Editar gasto: ${descripcion}`);
   editar.addEventListener("click", () => empezarEdicion(gasto));
-  const borrar = el("button", { type: "button", className: "enlace peligro", textContent: "Borrar" });
+  const borrar = el("button", {
+    type: "button",
+    className: "enlace peligro",
+    textContent: "Borrar",
+  });
   borrar.setAttribute("aria-label", `Borrar gasto: ${descripcion}`);
   borrar.addEventListener("click", () => borrarGasto(gasto));
 
@@ -267,7 +306,9 @@ function configDeMeses() {
           data: meses.map((resumen) => resumen.total),
           // Énfasis: el mes que se está viendo va en color y el resto en gris, como contexto.
           backgroundColor: meses.map((r) => (esElMesVisto(r) ? tema.serie : tema.serieTenue)),
-          hoverBackgroundColor: meses.map((r) => (esElMesVisto(r) ? tema.serieActiva : tema.tinta3)),
+          hoverBackgroundColor: meses.map((r) =>
+            esElMesVisto(r) ? tema.serieActiva : tema.tinta3,
+          ),
           borderRadius: 6, // punta redondeada; la base queda recta
           maxBarThickness: 24,
         },
@@ -527,6 +568,267 @@ async function borrarGasto(gasto) {
   await cargar().catch(mostrarError); // también si falló: la lista puede estar desactualizada
 }
 
+// --- Movimiento ------------------------------------------------------------
+
+const menosMovimiento = matchMedia("(prefers-reduced-motion: reduce)");
+
+/** Espera a que termine la animación de salida de un elemento (o nada, si no hay animaciones). */
+function animarSalida(nodo, clase) {
+  if (menosMovimiento.matches) return Promise.resolve();
+  return new Promise((listo) => {
+    nodo.classList.add(clase);
+    nodo.addEventListener("animationend", listo, { once: true });
+    setTimeout(listo, 500); // por si el navegador no llega a lanzar animationend
+  });
+}
+
+function abrirDialogo(dialogo) {
+  dialogo.classList.remove("cerrando");
+  dialogo.showModal();
+}
+
+/** Cierra el diálogo después de su animación, para que no desaparezca de golpe. */
+async function cerrarDialogo(dialogo) {
+  if (!dialogo.open || dialogo.classList.contains("cerrando")) return;
+  await animarSalida(dialogo, "cerrando");
+  dialogo.classList.remove("cerrando");
+  dialogo.close();
+}
+
+function prepararDialogo(dialogo) {
+  // Escape y los botones de cancelar cierran con la misma animación.
+  dialogo.addEventListener("cancel", (evento) => {
+    evento.preventDefault();
+    cerrarDialogo(dialogo);
+  });
+  for (const boton of dialogo.querySelectorAll("[data-cerrar]")) {
+    boton.addEventListener("click", () => cerrarDialogo(dialogo));
+  }
+  // Un clic fuera de la ventana (en el fondo oscurecido) también la cierra.
+  dialogo.addEventListener("click", (evento) => {
+    if (evento.target === dialogo) cerrarDialogo(dialogo);
+  });
+}
+
+// --- Vistas: mis gastos y cuentas (administradores) -----------------------
+
+function cambiarVista(vista) {
+  if (vista === "cuentas" && !estado.esAdmin) vista = "gastos";
+  const cambia = vista !== estado.vista;
+  estado.vista = vista;
+  $("vistas").dataset.activa = vista;
+  for (const [nombre, boton] of [
+    ["gastos", $("vista-gastos")],
+    ["cuentas", $("vista-cuentas")],
+  ]) {
+    if (nombre === vista) boton.setAttribute("aria-current", "page");
+    else boton.removeAttribute("aria-current");
+  }
+  $("app").hidden = vista !== "gastos";
+  $("admin").hidden = vista !== "cuentas";
+  if (!cambia) return;
+  window.scrollTo({ top: 0, behavior: menosMovimiento.matches ? "auto" : "smooth" });
+  if (vista === "cuentas") cargarCuentas().catch(errorEnCuentas);
+  else cargar().catch(mostrarError); // al borrar una cuenta, sus gastos pueden haber pasado aquí
+}
+
+// --- Panel de cuentas ------------------------------------------------------
+
+const formatoFecha = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+function avisoDeCuentas(texto, tipo = "ok") {
+  $("aviso-cuentas").textContent = texto;
+  $("aviso-cuentas").className = texto ? `aviso ${tipo}` : "aviso";
+}
+
+function errorEnCuentas(error) {
+  if (!(error instanceof ErrorDeApi)) throw error;
+  if (error.estadoHttp === 401) return;
+  avisoDeCuentas(error.message, "error");
+}
+
+function insignia(texto, tipo = "") {
+  return el("span", { className: `insignia ${tipo}`.trim(), textContent: texto });
+}
+
+function cuantas(n, uno, varios) {
+  return n === 1 ? `1 ${uno}` : `${n} ${varios}`;
+}
+
+function filaDeCuenta(cuenta, resaltada) {
+  const soyYo = cuenta.usuario === estado.usuario;
+  const usuario = el("td", { className: "usuario" }, el("span", { textContent: cuenta.usuario }));
+  if (soyYo) usuario.append(insignia("Tú", "tenue"));
+
+  const rol = el("td", { className: "rol" });
+  rol.append(cuenta.es_admin ? insignia("Administrador", "acento") : insignia("Usuario", "tenue"));
+
+  const editar = el("button", { type: "button", className: "enlace", textContent: "Editar" });
+  editar.setAttribute("aria-label", `Editar la cuenta ${cuenta.usuario}`);
+  editar.addEventListener("click", () => empezarEdicionDeCuenta(cuenta));
+  const acciones = el("td", { className: "acciones-fila" }, editar);
+  // La propia cuenta no se puede borrar: el backend lo impide igualmente.
+  if (!soyYo) {
+    const borrar = el("button", {
+      type: "button",
+      className: "enlace peligro",
+      textContent: "Borrar",
+    });
+    borrar.setAttribute("aria-label", `Borrar la cuenta ${cuenta.usuario}`);
+    borrar.addEventListener("click", () => pedirBorrado(cuenta));
+    acciones.append(borrar);
+  }
+
+  const fila = el(
+    "tr",
+    { className: resaltada ? "nueva" : "" },
+    usuario,
+    rol,
+    el("td", { className: "numero", textContent: String(cuenta.gastos) }),
+    el("td", { className: "fecha", textContent: formatoFecha.format(new Date(cuenta.creado_en)) }),
+    acciones,
+  );
+  fila.dataset.id = cuenta.id;
+  return fila;
+}
+
+async function cargarCuentas(resaltar = null) {
+  estado.cuentas = await api("GET", "/api/admin/cuentas");
+  $("lista-cuentas").replaceChildren(
+    ...estado.cuentas.map((cuenta) => filaDeCuenta(cuenta, cuenta.id === resaltar)),
+  );
+}
+
+async function crearCuenta(evento) {
+  evento.preventDefault();
+  const formulario = $("form-nueva-cuenta");
+  const aviso = $("aviso-nueva-cuenta");
+  limpiarFormulario(formulario, aviso);
+  $("crear-cuenta").disabled = true;
+  try {
+    const cuenta = await api("POST", "/api/admin/cuentas", {
+      usuario: $("nc-usuario").value,
+      clave: $("nc-clave").value,
+      es_admin: $("nc-es_admin").checked,
+    });
+    formulario.reset();
+    aviso.textContent = `Cuenta «${cuenta.usuario}» creada. Ya puede entrar con su contraseña.`;
+    aviso.className = "aviso ok";
+    await cargarCuentas(cuenta.id);
+  } catch (error) {
+    mostrarErrorEn(formulario, "nc-", aviso, error);
+  } finally {
+    $("crear-cuenta").disabled = false;
+  }
+}
+
+let cuentaEnEdicion = null;
+
+function empezarEdicionDeCuenta(cuenta) {
+  cuentaEnEdicion = cuenta;
+  const formulario = $("form-editar");
+  limpiarFormulario(formulario, $("aviso-editar"));
+  const soyYo = cuenta.usuario === estado.usuario;
+  $("titulo-editar").textContent = `Editar «${cuenta.usuario}»`;
+  $("ed-usuario").value = cuenta.usuario;
+  $("ed-clave").value = "";
+  $("ed-es_admin").checked = cuenta.es_admin;
+  // Quitarse el rol a uno mismo no está permitido: siempre queda algún administrador.
+  $("ed-es_admin").disabled = cuenta.es_admin && soyYo;
+  if (soyYo) {
+    $("aviso-editar").textContent =
+      "Es tu cuenta: puedes cambiar tu nombre y tu contraseña. Seguirás con la sesión iniciada.";
+    $("aviso-editar").className = "aviso nota";
+  }
+  abrirDialogo($("dialogo-editar"));
+  $("ed-usuario").focus();
+}
+
+async function guardarCuenta(evento) {
+  evento.preventDefault();
+  const cuenta = cuentaEnEdicion;
+  const formulario = $("form-editar");
+  const aviso = $("aviso-editar");
+  const cambios = {};
+  const usuario = $("ed-usuario").value.trim().toLowerCase();
+  if (usuario !== cuenta.usuario) cambios.usuario = $("ed-usuario").value;
+  if ($("ed-clave").value) cambios.clave = $("ed-clave").value;
+  if ($("ed-es_admin").checked !== cuenta.es_admin) cambios.es_admin = $("ed-es_admin").checked;
+  if (!Object.keys(cambios).length) {
+    cerrarDialogo($("dialogo-editar"));
+    return;
+  }
+  limpiarFormulario(formulario, aviso);
+  $("guardar-cuenta").disabled = true;
+  try {
+    const nueva = await api("PATCH", `/api/admin/cuentas/${cuenta.id}`, cambios);
+    if (cuenta.usuario === estado.usuario) {
+      estado.usuario = nueva.usuario;
+      $("nombre-usuario").textContent = nueva.usuario;
+    }
+    await cerrarDialogo($("dialogo-editar"));
+    let texto = "Cambios guardados.";
+    if (cambios.clave && nueva.usuario === estado.usuario) {
+      texto += " La próxima vez entra con tu contraseña nueva.";
+    } else if (cambios.clave) {
+      texto += ` «${nueva.usuario}» tendrá que entrar con la contraseña nueva.`;
+    }
+    avisoDeCuentas(texto);
+    await cargarCuentas(nueva.id);
+  } catch (error) {
+    mostrarErrorEn(formulario, "ed-", aviso, error);
+  } finally {
+    $("guardar-cuenta").disabled = false;
+  }
+}
+
+let cuentaPorBorrar = null;
+
+function pedirBorrado(cuenta) {
+  cuentaPorBorrar = cuenta;
+  $("titulo-borrar").textContent = `¿Borrar la cuenta «${cuenta.usuario}»?`;
+  const n = cuenta.gastos;
+  const queHacer =
+    n === 1
+      ? "Tiene 1 gasto: se borrará con la cuenta, salvo que lo pases a la tuya."
+      : `Tiene ${n} gastos: se borrarán con la cuenta, salvo que los pases a la tuya.`;
+  $("detalle-borrar").textContent = n
+    ? `Ya no podrá entrar. ${queHacer} No se puede deshacer.`
+    : "Ya no podrá entrar. No tiene gastos. No se puede deshacer.";
+  $("opcion-pasar").hidden = n === 0;
+  $("texto-pasar").textContent =
+    n === 1 ? "Pasar su gasto a mi cuenta" : `Pasar sus ${n} gastos a mi cuenta`;
+  $("pasar-gastos").checked = false;
+  limpiarFormulario($("form-borrar"), $("aviso-borrar"));
+  abrirDialogo($("dialogo-borrar"));
+  $("confirmar-borrar").focus();
+}
+
+async function borrarCuenta(evento) {
+  evento.preventDefault();
+  const cuenta = cuentaPorBorrar;
+  const pasar = cuenta.gastos > 0 && $("pasar-gastos").checked;
+  $("confirmar-borrar").disabled = true;
+  try {
+    await api("DELETE", `/api/admin/cuentas/${cuenta.id}?pasar_gastos=${pasar}`);
+    await cerrarDialogo($("dialogo-borrar"));
+    const fila = $("lista-cuentas").querySelector(`tr[data-id="${cuenta.id}"]`);
+    if (fila) await animarSalida(fila, "saliendo");
+    avisoDeCuentas(
+      pasar
+        ? `Cuenta «${cuenta.usuario}» borrada. ${cuantas(cuenta.gastos, "gasto pasó", "gastos pasaron")} a tu cuenta.`
+        : `Cuenta «${cuenta.usuario}» borrada.`,
+    );
+    await cargarCuentas();
+  } catch (error) {
+    if (!(error instanceof ErrorDeApi)) throw error;
+    $("aviso-borrar").textContent = error.message;
+    $("aviso-borrar").className = "aviso error";
+  } finally {
+    $("confirmar-borrar").disabled = false;
+  }
+}
+
 // --- Acceso: iniciar sesión, crear cuenta y salir -------------------------
 
 let creandoCuenta = false;
@@ -549,19 +851,26 @@ function pintarModoAcceso() {
 
 function mostrarAcceso() {
   $("app").hidden = true;
+  $("admin").hidden = true;
+  $("vistas").hidden = true;
   $("cuenta").hidden = true;
+  for (const dialogo of document.querySelectorAll("dialog[open]")) dialogo.close();
   $("acceso").hidden = false;
   $("clave").value = "";
   pintarModoAcceso();
   $("usuario").focus();
 }
 
-async function mostrarApp(usuario) {
+async function mostrarApp(sesion) {
   creandoCuenta = false; // al volver a la pantalla de acceso, lo normal es iniciar sesión
+  estado.usuario = sesion.usuario;
+  estado.esAdmin = sesion.es_admin;
+  estado.vista = "gastos";
   $("acceso").hidden = true;
-  $("app").hidden = false;
+  $("vistas").hidden = !sesion.es_admin;
+  cambiarVista("gastos");
   $("cuenta").hidden = false;
-  $("nombre-usuario").textContent = usuario;
+  $("nombre-usuario").textContent = sesion.usuario;
   estado.mes = mesDeHoy();
   reiniciarFormulario();
   avisar("");
@@ -576,7 +885,7 @@ async function entrar(evento) {
     const datos = { usuario: $("usuario").value, clave: $("clave").value };
     const sesion = await api("POST", creandoCuenta ? "/api/cuentas" : "/api/sesion", datos);
     $("clave").value = "";
-    await mostrarApp(sesion.usuario);
+    await mostrarApp(sesion);
   } catch (error) {
     if (!(error instanceof ErrorDeApi)) throw error;
     const generales = [];
@@ -634,7 +943,7 @@ async function iniciar() {
   Chart.defaults.plugins.legend.display = false; // una sola serie: el título ya dice qué se ve
   Chart.defaults.animation.duration = 500; // barras que crecen con suavidad, sin rebotes
   Chart.defaults.animation.easing = "easeOutQuart";
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) Chart.defaults.animation = false;
+  if (menosMovimiento.matches) Chart.defaults.animation = false;
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", pintarGraficos);
 
   $("form-acceso").addEventListener("submit", (evento) => entrar(evento));
@@ -645,9 +954,17 @@ async function iniciar() {
   });
   $("salir").addEventListener("click", salir);
 
+  $("vista-gastos").addEventListener("click", () => cambiarVista("gastos"));
+  $("vista-cuentas").addEventListener("click", () => cambiarVista("cuentas"));
+  $("form-nueva-cuenta").addEventListener("submit", crearCuenta);
+  $("form-editar").addEventListener("submit", guardarCuenta);
+  $("form-borrar").addEventListener("submit", borrarCuenta);
+  prepararDialogo($("dialogo-editar"));
+  prepararDialogo($("dialogo-borrar"));
+
   try {
     const sesion = await api("GET", "/api/sesion");
-    await mostrarApp(sesion.usuario);
+    await mostrarApp(sesion);
   } catch (error) {
     if (!(error instanceof ErrorDeApi) || error.estadoHttp !== 401) throw error;
     mostrarAcceso();
