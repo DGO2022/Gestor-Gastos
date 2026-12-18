@@ -16,6 +16,8 @@ const estado = {
   gastos: [], // gastos del mes que se muestra
   meses: [], // total de cada mes del año que se muestra
   categorias: [], // total por categoría del mes que se muestra
+  listaDeCategorias: [], // todas las categorías que admite la app
+  presupuestos: [], // tope mensual por categoría: [{categoria, monto}]
 };
 
 // --- Fechas y formato ------------------------------------------------------
@@ -240,6 +242,120 @@ function pintarComparacion(comparacion) {
   // Gastar menos se marca en verde y gastar más en rojo; igual, en gris.
   elemento.classList.toggle("sube", diferencia > 0);
   elemento.classList.toggle("baja", diferencia < 0);
+}
+
+// --- Presupuestos -----------------------------------------------------------
+
+/** Una barra por categoría con tope: lo gastado este mes frente a su presupuesto. */
+function pintarPresupuestos() {
+  const gastado = Object.fromEntries(estado.categorias.map((fila) => [fila.categoria, fila.total]));
+  const filas = estado.presupuestos.map(({ categoria, monto }) => {
+    const usado = gastado[categoria] ?? 0;
+    const proporcion = usado / monto;
+    const pasado = usado > monto;
+    const resto = pasado
+      ? `te pasaste por ${dinero(usado - monto)}`
+      : `te quedan ${dinero(monto - usado)}`;
+    const barra = el("progress", {
+      className: "barra-presupuesto",
+      max: 1,
+      value: Math.min(proporcion, 1),
+      ariaLabel: `${categoria}: ${dinero(usado)} de ${dinero(monto)}`,
+    });
+    return el(
+      "li",
+      { className: pasado ? "excedido" : proporcion >= 0.8 ? "cerca" : "" },
+      el(
+        "div",
+        { className: "fila-presupuesto" },
+        el("span", { className: "nombre", textContent: categoria }),
+        el("span", { className: "cifras", textContent: `${dinero(usado)} de ${dinero(monto)}` }),
+      ),
+      barra,
+      el("span", { className: "resto", textContent: conMayuscula(resto) }),
+    );
+  });
+  $("lista-presupuestos").replaceChildren(...filas);
+  $("lista-presupuestos").hidden = filas.length === 0;
+  $("vacio-presupuestos").hidden = filas.length > 0;
+}
+
+function abrirPresupuestos() {
+  const actuales = Object.fromEntries(estado.presupuestos.map((p) => [p.categoria, p.monto]));
+  const campos = estado.listaDeCategorias.map((categoria, i) => {
+    const entrada = el("input", {
+      id: `pres-${i}`,
+      type: "number",
+      inputMode: "decimal",
+      step: "0.01",
+      min: "0.01",
+      placeholder: "Sin límite",
+      autocomplete: "off",
+      value: actuales[categoria] !== undefined ? actuales[categoria].toFixed(2) : "",
+    });
+    entrada.dataset.categoria = categoria;
+    return el(
+      "div",
+      { className: "campo" },
+      el("label", { htmlFor: entrada.id, textContent: categoria }),
+      entrada,
+    );
+  });
+  $("campos-presupuestos").replaceChildren(...campos);
+  $("aviso-presupuestos").textContent = "";
+  $("aviso-presupuestos").className = "aviso";
+  abrirDialogo($("dialogo-presupuestos"));
+}
+
+/** Guarda solo lo que cambió: un monto nuevo se guarda y un campo vaciado quita el tope. */
+async function guardarPresupuestos(evento) {
+  evento.preventDefault();
+  const actuales = Object.fromEntries(estado.presupuestos.map((p) => [p.categoria, p.monto]));
+  const aviso = $("aviso-presupuestos");
+  const cambios = [];
+  for (const entrada of $("campos-presupuestos").querySelectorAll("input")) {
+    const categoria = entrada.dataset.categoria;
+    const texto = entrada.value.trim();
+    entrada.removeAttribute("aria-invalid");
+    if (entrada.validity.badInput) {
+      // El navegador no entendió el número (p. ej. "12,50"): mejor avisar que borrar el tope.
+      entrada.setAttribute("aria-invalid", "true");
+      aviso.textContent = `Revisa el monto de ${categoria}: usa punto para los decimales.`;
+      aviso.className = "aviso error";
+      entrada.focus();
+      return;
+    }
+    if (texto === "" && categoria in actuales) {
+      const ruta = `/api/presupuestos/${encodeURIComponent(categoria)}`;
+      cambios.push({ entrada, hacer: () => api("DELETE", ruta) });
+    } else if (texto !== "" && Number(texto) !== actuales[categoria]) {
+      const datos = { categoria, monto: texto };
+      cambios.push({ entrada, hacer: () => api("PUT", "/api/presupuestos", datos) });
+    }
+  }
+  $("guardar-presupuestos").disabled = true;
+  let actual = null;
+  try {
+    for (const cambio of cambios) {
+      actual = cambio.entrada;
+      await cambio.hacer();
+    }
+    await cerrarDialogo($("dialogo-presupuestos"));
+    await cargar();
+    if (cambios.length) avisar("Presupuestos guardados");
+  } catch (error) {
+    if (!(error instanceof ErrorDeApi)) throw error;
+    const motivo = error.campos.length
+      ? error.campos.map((fallo) => fallo.mensaje).join(" ")
+      : error.message;
+    aviso.textContent = `${actual.dataset.categoria}: ${motivo}`;
+    aviso.className = "aviso error";
+    actual.setAttribute("aria-invalid", "true");
+    actual.focus();
+    await cargar().catch(() => null); // lo que sí se guardó ya se ve detrás del diálogo
+  } finally {
+    $("guardar-presupuestos").disabled = false;
+  }
 }
 
 function pintarGastos() {
@@ -510,18 +626,20 @@ let ultimaCarga = 0;
 async function cargar() {
   const carga = ++ultimaCarga;
   const mes = estado.mes;
-  const [gastos, meses, categorias, comparacion] = await Promise.all([
+  const [gastos, meses, categorias, comparacion, presupuestos] = await Promise.all([
     api("GET", `/api/gastos?mes=${mes}`),
     api("GET", `/api/resumen/mensual?anio=${mes.slice(0, 4)}`),
     api("GET", `/api/resumen/categorias?mes=${mes}`),
     api("GET", `/api/resumen/comparacion?mes=${mes}`),
+    api("GET", "/api/presupuestos"),
   ]);
   if (carga !== ultimaCarga) return; // respuesta vieja: mientras tanto se pidió otro mes
-  Object.assign(estado, { gastos, meses, categorias });
+  Object.assign(estado, { gastos, meses, categorias, presupuestos });
   $("exportar").href = `/api/gastos/exportar?mes=${mes}`;
   $("exportar").hidden = gastos.length === 0;
   pintarMes(meses.find((resumen) => resumen.mes === mes));
   pintarComparacion(comparacion);
+  pintarPresupuestos();
   pintarGastos();
   pintarGraficos();
 }
@@ -950,6 +1068,7 @@ async function iniciar() {
   const config = await api("GET", "/api/config");
   registroAbierto = config.registro_abierto;
   estado.moneda = config.moneda;
+  estado.listaDeCategorias = config.categorias;
   estado.mesMinimo = `${config.anio_minimo}-01`;
 
   $("etiqueta-monto").textContent = `Monto (${config.moneda})`;
@@ -994,6 +1113,9 @@ async function iniciar() {
   $("form-borrar").addEventListener("submit", borrarCuenta);
   prepararDialogo($("dialogo-editar"));
   prepararDialogo($("dialogo-borrar"));
+  prepararDialogo($("dialogo-presupuestos"));
+  $("editar-presupuestos").addEventListener("click", abrirPresupuestos);
+  $("form-presupuestos").addEventListener("submit", guardarPresupuestos);
 
   try {
     const sesion = await api("GET", "/api/sesion");

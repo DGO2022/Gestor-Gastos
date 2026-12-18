@@ -100,3 +100,8 @@ def test_ninguna_pagina_puede_pedir_camara_microfono_ni_ubicacion(anonimo):
 
 def test_la_pagina_tiene_el_boton_de_exportar_oculto_al_cargar():
     assert 'href="/api/gastos/exportar" download hidden' in INDEX
+
+
+def test_la_pagina_tiene_el_dialogo_de_presupuestos_cerrado_al_cargar():
+    assert re.search(r'<dialog id="dialogo-presupuestos"', INDEX)
+    assert 'id="editar-presupuestos"' in INDEX
