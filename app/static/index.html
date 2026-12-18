@@ -125,7 +125,10 @@
     </div>
 
     <section class="tarjeta" aria-labelledby="titulo-lista">
-      <h3 id="titulo-lista">Gastos del mes</h3>
+      <div class="cabecera-lista">
+        <h3 id="titulo-lista">Gastos del mes</h3>
+        <a class="boton secundario" id="exportar" href="/api/gastos/exportar" download hidden>Exportar a CSV</a>
+      </div>
       <div class="tabla-contenedor">
         <table id="tabla-gastos" hidden>
           <thead>

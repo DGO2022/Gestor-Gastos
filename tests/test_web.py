@@ -82,3 +82,21 @@ def test_cada_elemento_que_busca_el_script_existe_en_la_pagina():
 def test_la_pagina_tiene_el_panel_de_cuentas_oculto_al_cargar():
     assert re.search(r'<main id="admin"[^>]*hidden', INDEX)
     assert re.search(r'<nav class="vistas"[^>]*hidden', INDEX)
+
+
+def test_la_pagina_no_se_puede_incrustar_ni_cargar_codigo_ajeno(anonimo):
+    politica = anonimo.get("/").headers["content-security-policy"]
+
+    assert "default-src 'self'" in politica
+    assert "frame-ancestors 'none'" in politica
+    assert "object-src 'none'" in politica
+
+
+def test_ninguna_pagina_puede_pedir_camara_microfono_ni_ubicacion(anonimo):
+    politica = anonimo.get("/api/salud").headers["permissions-policy"]
+
+    assert politica == "camera=(), microphone=(), geolocation=()"
+
+
+def test_la_pagina_tiene_el_boton_de_exportar_oculto_al_cargar():
+    assert 'href="/api/gastos/exportar" download hidden' in INDEX

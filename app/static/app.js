@@ -488,6 +488,8 @@ async function cargar() {
   ]);
   if (carga !== ultimaCarga) return; // respuesta vieja: mientras tanto se pidió otro mes
   Object.assign(estado, { gastos, meses, categorias });
+  $("exportar").href = `/api/gastos/exportar?mes=${mes}`;
+  $("exportar").hidden = gastos.length === 0;
   pintarMes(meses.find((resumen) => resumen.mes === mes));
   pintarGastos();
   pintarGraficos();
