@@ -89,29 +89,60 @@ class GastoEntrada(BaseModel):
     @field_validator("fecha", mode="before")
     @classmethod
     def _validar_fecha(cls, valor: object) -> date:
-        if not isinstance(valor, str) or not _FECHA_ISO.fullmatch(valor):
-            raise _invalido("La fecha debe tener el formato AAAA-MM-DD")
-        try:
-            fecha = date.fromisoformat(valor)
-        except ValueError:
-            raise _invalido("Esa fecha no existe en el calendario") from None
-        if fecha.year < ANIO_MINIMO:
-            raise _invalido(f"La fecha no puede ser anterior al año {ANIO_MINIMO}")
-        if fecha > hoy():
-            raise _invalido("La fecha no puede ser futura")
-        return fecha
+        return _fecha_valida(valor)
 
     @field_validator("nota", mode="before")
     @classmethod
     def _validar_nota(cls, valor: object) -> str:
-        if valor is None:
-            return ""
-        if not isinstance(valor, str):
-            raise _invalido("La nota debe ser un texto")
-        nota = valor.strip()
-        if len(nota) > NOTA_MAX_CARACTERES:
-            raise _invalido(f"La nota no puede superar los {NOTA_MAX_CARACTERES} caracteres")
-        return nota
+        return _nota_valida(valor)
+
+
+def _fecha_valida(valor: object) -> date:
+    if not isinstance(valor, str) or not _FECHA_ISO.fullmatch(valor):
+        raise _invalido("La fecha debe tener el formato AAAA-MM-DD")
+    try:
+        fecha = date.fromisoformat(valor)
+    except ValueError:
+        raise _invalido("Esa fecha no existe en el calendario") from None
+    if fecha.year < ANIO_MINIMO:
+        raise _invalido(f"La fecha no puede ser anterior al año {ANIO_MINIMO}")
+    if fecha > hoy():
+        raise _invalido("La fecha no puede ser futura")
+    return fecha
+
+
+def _nota_valida(valor: object) -> str:
+    if valor is None:
+        return ""
+    if not isinstance(valor, str):
+        raise _invalido("La nota debe ser un texto")
+    nota = valor.strip()
+    if len(nota) > NOTA_MAX_CARACTERES:
+        raise _invalido(f"La nota no puede superar los {NOTA_MAX_CARACTERES} caracteres")
+    return nota
+
+
+class IngresoEntrada(BaseModel):
+    """Datos para anotar un ingreso: sueldo, un pago recibido, una venta..."""
+
+    monto: Decimal
+    fecha: date
+    nota: str = ""
+
+    @field_validator("monto", mode="before")
+    @classmethod
+    def _validar_monto(cls, valor: object) -> Decimal:
+        return _monto_valido(valor)
+
+    @field_validator("fecha", mode="before")
+    @classmethod
+    def _validar_fecha(cls, valor: object) -> date:
+        return _fecha_valida(valor)
+
+    @field_validator("nota", mode="before")
+    @classmethod
+    def _validar_nota(cls, valor: object) -> str:
+        return _nota_valida(valor)
 
 
 def _usuario_valido(valor: object) -> str:
@@ -222,6 +253,25 @@ class Gasto(BaseModel):
     categoria: str
     fecha: date
     nota: str
+
+
+class Ingreso(BaseModel):
+    """Un ingreso guardado, tal como lo devuelve la API."""
+
+    id: int
+    monto: float
+    fecha: date
+    nota: str
+
+
+class Saldo(BaseModel):
+    """Lo que entró y salió en un mes, y lo que queda."""
+
+    mes: str
+    ingresos: float
+    gastos: float
+    saldo: float  # negativa si se gastó más de lo que entró
+    ahorro_porcentaje: float | None  # parte de los ingresos que quedó; None sin ingresos
 
 
 class TotalMes(BaseModel):

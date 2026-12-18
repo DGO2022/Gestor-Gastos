@@ -26,7 +26,10 @@ from app.esquemas import (
     DatosInvalidos,
     Gasto,
     GastoEntrada,
+    Ingreso,
+    IngresoEntrada,
     Presupuesto,
+    Saldo,
     SesionAbierta,
     TotalCategoria,
     TotalMes,
@@ -85,6 +88,7 @@ def administrador_actual(usuario: Usuario) -> dict:
 Admin = Annotated[dict, Depends(administrador_actual)]  # exige sesión de administrador
 IdGasto = Annotated[int, Path(ge=1, le=2**63 - 1)]  # el mayor entero que admite la base de datos
 IdCuenta = Annotated[int, Path(ge=1, le=2**63 - 1)]
+IdIngreso = Annotated[int, Path(ge=1, le=2**63 - 1)]
 Mes = Annotated[
     str | None,
     Query(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$", description="Mes en formato AAAA-MM"),
@@ -409,6 +413,42 @@ def actualizar_gasto(gasto_id: IdGasto, gasto: GastoEntrada, usuario: Usuario, c
 def borrar_gasto(gasto_id: IdGasto, usuario: Usuario, conexion: Conexion) -> None:
     if not db.borrar_gasto(conexion, usuario["id"], gasto_id):
         raise HTTPException(status_code=404, detail="Gasto no encontrado")
+
+
+# --- Ingresos (lo que entra: sueldo, pagos, ventas...) --------------------
+
+
+@app.get("/api/ingresos", response_model=list[Ingreso])
+def listar_ingresos(usuario: Usuario, conexion: Conexion, mes: Mes = None):
+    """Ingresos del más reciente al más antiguo. Con `mes`, solo los de ese mes."""
+    return db.listar_ingresos(conexion, usuario["id"], mes)
+
+
+@app.post("/api/ingresos", response_model=Ingreso, status_code=201)
+def crear_ingreso(ingreso: IngresoEntrada, usuario: Usuario, conexion: Conexion):
+    return db.crear_ingreso(conexion, usuario["id"], ingreso)
+
+
+@app.delete("/api/ingresos/{ingreso_id}", status_code=204)
+def borrar_ingreso(ingreso_id: IdIngreso, usuario: Usuario, conexion: Conexion) -> None:
+    if not db.borrar_ingreso(conexion, usuario["id"], ingreso_id):
+        raise HTTPException(status_code=404, detail="Ingreso no encontrado")
+
+
+@app.get("/api/resumen/saldo", response_model=Saldo)
+def saldo_del_mes(usuario: Usuario, conexion: Conexion, mes: Mes = None):
+    """Ingresos menos gastos de un mes (el actual si no se indica)."""
+    mes = mes or esquemas.hoy().strftime("%Y-%m")
+    ingresos = db.total_del_mes(conexion, "ingresos", usuario["id"], mes)
+    gastos = db.total_del_mes(conexion, "gastos", usuario["id"], mes)
+    saldo = ingresos - gastos
+    return {
+        "mes": mes,
+        "ingresos": ingresos / 100,
+        "gastos": gastos / 100,
+        "saldo": saldo / 100,
+        "ahorro_porcentaje": round(saldo * 100 / ingresos, 1) if ingresos else None,
+    }
 
 
 @app.get("/api/resumen/mensual", response_model=list[TotalMes])

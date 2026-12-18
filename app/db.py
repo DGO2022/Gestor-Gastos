@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from app import config
-from app.esquemas import GastoEntrada
+from app.esquemas import GastoEntrada, IngresoEntrada
 
 _pool = None  # conexiones abiertas a PostgreSQL; None mientras se usa SQLite
 aviso = logging.getLogger("gestor_gastos")
@@ -97,6 +97,13 @@ def _esquema(es_postgres: bool) -> tuple[str, str]:
         fecha          TEXT NOT NULL CHECK ({fecha_iso}),
         nota           TEXT NOT NULL DEFAULT ''
     );
+    CREATE TABLE IF NOT EXISTS ingresos (
+        id             {clave},
+        usuario_id     {entero} NOT NULL REFERENCES usuarios (id) ON DELETE CASCADE,
+        monto_centimos {entero} NOT NULL CHECK (monto_centimos > 0),
+        fecha          TEXT NOT NULL CHECK ({fecha_iso}),
+        nota           TEXT NOT NULL DEFAULT ''
+    );
     CREATE TABLE IF NOT EXISTS presupuestos (
         usuario_id     {entero} NOT NULL REFERENCES usuarios (id) ON DELETE CASCADE,
         categoria      TEXT NOT NULL,
@@ -107,6 +114,7 @@ def _esquema(es_postgres: bool) -> tuple[str, str]:
     indices = """
     CREATE INDEX IF NOT EXISTS idx_gastos_usuario_fecha ON gastos (usuario_id, fecha);
     CREATE INDEX IF NOT EXISTS idx_sesiones_usuario ON sesiones (usuario_id);
+    CREATE INDEX IF NOT EXISTS idx_ingresos_usuario_fecha ON ingresos (usuario_id, fecha);
     """
     if es_postgres:
         # En Supabase, las tablas del esquema público se publican también por su API web.
@@ -117,6 +125,7 @@ def _esquema(es_postgres: bool) -> tuple[str, str]:
     ALTER TABLE sesiones ENABLE ROW LEVEL SECURITY;
     ALTER TABLE gastos ENABLE ROW LEVEL SECURITY;
     ALTER TABLE presupuestos ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE ingresos ENABLE ROW LEVEL SECURITY;
     """
     return tablas, indices
 
@@ -396,9 +405,10 @@ def borrar_cuenta(conexion: Conexion, usuario_id: int, heredero_id: int | None =
     if obtener_cuenta(conexion, usuario_id) is None:
         return False
     if heredero_id is not None:
-        conexion.ejecutar(
-            "UPDATE gastos SET usuario_id = ? WHERE usuario_id = ?", (heredero_id, usuario_id)
-        )
+        for tabla in ("gastos", "ingresos"):
+            conexion.ejecutar(
+                f"UPDATE {tabla} SET usuario_id = ? WHERE usuario_id = ?", (heredero_id, usuario_id)
+            )
     cursor = conexion.ejecutar(
         f"DELETE FROM usuarios WHERE id = ? AND (NOT es_admin OR {_QUEDA_OTRO_ADMIN})",
         (usuario_id,),
@@ -571,3 +581,59 @@ def resumen_por_categoria(
         }
         for fila in filas
     ]
+
+
+# --- Ingresos ---------------------------------------------------------------
+
+
+def _a_ingreso(fila) -> dict:
+    return {
+        "id": fila["id"],
+        "monto": fila["monto_centimos"] / 100,
+        "fecha": fila["fecha"],
+        "nota": fila["nota"],
+    }
+
+
+def listar_ingresos(conexion: Conexion, usuario_id: int, mes: str | None = None) -> list[dict]:
+    """Ingresos del más reciente al más antiguo, opcionalmente de un solo mes."""
+    donde, parametros = _filtro(usuario_id, mes)
+    filas = conexion.ejecutar(
+        f"SELECT id, monto_centimos, fecha, nota FROM ingresos{donde}"
+        " ORDER BY fecha DESC, id DESC",
+        parametros,
+    )
+    return [_a_ingreso(fila) for fila in filas]
+
+
+def crear_ingreso(conexion: Conexion, usuario_id: int, ingreso: IngresoEntrada) -> dict:
+    ingreso_id = conexion.insertar(
+        "INSERT INTO ingresos (usuario_id, monto_centimos, fecha, nota) VALUES (?, ?, ?, ?)",
+        (usuario_id, int(ingreso.monto * 100), ingreso.fecha.isoformat(), ingreso.nota),
+    )
+    conexion.confirmar()
+    fila = conexion.ejecutar(
+        "SELECT id, monto_centimos, fecha, nota FROM ingresos WHERE id = ?", (ingreso_id,)
+    ).fetchone()
+    return _a_ingreso(fila)
+
+
+def borrar_ingreso(conexion: Conexion, usuario_id: int, ingreso_id: int) -> bool:
+    """Borra el ingreso. Devuelve False si no existe o es de otra persona."""
+    cursor = conexion.ejecutar(
+        "DELETE FROM ingresos WHERE id = ? AND usuario_id = ?", (ingreso_id, usuario_id)
+    )
+    conexion.confirmar()
+    return cursor.rowcount > 0
+
+
+def total_del_mes(conexion: Conexion, tabla: str, usuario_id: int, mes: str) -> int:
+    """Suma en céntimos de los gastos o los ingresos de un mes."""
+    if tabla not in ("gastos", "ingresos"):
+        raise ValueError(tabla)
+    donde, parametros = _filtro(usuario_id, mes)
+    fila = conexion.ejecutar(
+        f"SELECT CAST(COALESCE(SUM(monto_centimos), 0) AS BIGINT) AS centimos FROM {tabla}{donde}",
+        parametros,
+    ).fetchone()
+    return fila["centimos"]
