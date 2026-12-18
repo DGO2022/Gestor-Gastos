@@ -95,6 +95,12 @@
         <span id="total-comparacion" class="comparacion" hidden></span>
       </p>
       <p class="ritmo" id="total-ritmo" hidden></p>
+      <dl class="saldo" id="saldo" aria-label="Balance del mes">
+        <div><dt>Ingresos</dt><dd id="saldo-ingresos">&nbsp;</dd></div>
+        <div><dt>Gastos</dt><dd id="saldo-gastos">&nbsp;</dd></div>
+        <div><dt>Te queda</dt><dd id="saldo-total">&nbsp;</dd></div>
+      </dl>
+      <p class="ritmo" id="saldo-ahorro" hidden></p>
     </section>
 
     <div class="graficos">
@@ -165,6 +171,36 @@
       </div>
       <p class="vacio" id="vacio-gastos" hidden>Aún no hay gastos en este mes.</p>
       <p class="vacio" id="sin-coincidencias" hidden>Ningún gasto de este mes coincide con la búsqueda.</p>
+    </section>
+
+    <section class="tarjeta" aria-labelledby="titulo-ingresos">
+      <h3 id="titulo-ingresos">Ingresos del mes</h3>
+      <p class="subtitulo">Anota lo que te entra (sueldo, pagos, ventas) para ver cuánto te queda.</p>
+      <form id="form-ingreso" class="form-ingreso" novalidate>
+        <div class="campo">
+          <label for="ing-monto" id="etiqueta-ing-monto">Monto</label>
+          <input id="ing-monto" type="number" inputmode="decimal" step="0.01" min="0.01"
+                 placeholder="0.00" autocomplete="off" aria-describedby="error-ing-monto">
+          <p class="error" id="error-ing-monto"></p>
+        </div>
+        <div class="campo">
+          <label for="ing-fecha">Fecha</label>
+          <input id="ing-fecha" type="date" aria-describedby="error-ing-fecha">
+          <p class="error" id="error-ing-fecha"></p>
+        </div>
+        <div class="campo">
+          <label for="ing-nota">De dónde viene <span class="opcional">(opcional)</span></label>
+          <input id="ing-nota" type="text" autocomplete="off" placeholder="Sueldo"
+                 aria-describedby="error-ing-nota">
+          <p class="error" id="error-ing-nota"></p>
+        </div>
+        <div class="acciones">
+          <button type="submit" id="guardar-ingreso" class="boton primario">Agregar ingreso</button>
+          <p id="aviso-ingreso" class="aviso" role="status"></p>
+        </div>
+      </form>
+      <ul class="lista-ingresos" id="lista-ingresos" aria-labelledby="titulo-ingresos"></ul>
+      <p class="vacio" id="vacio-ingresos">Aún no hay ingresos en este mes.</p>
     </section>
   </main>
 

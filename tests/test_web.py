@@ -112,3 +112,11 @@ def test_la_busqueda_y_el_ritmo_empiezan_ocultos_hasta_que_hay_gastos():
     assert '<p class="ritmo" id="total-ritmo" hidden></p>' in INDEX
     assert re.search(r'id="sin-coincidencias" hidden', INDEX)
     assert 'id="filtro-categoria"' in INDEX
+
+
+def test_la_pagina_tiene_el_balance_y_el_formulario_de_ingresos():
+    assert '<dl class="saldo" id="saldo"' in INDEX
+    assert '<form id="form-ingreso"' in INDEX
+    for campo in ("monto", "fecha", "nota"):
+        assert f'id="ing-{campo}"' in INDEX
+        assert f'id="error-ing-{campo}"' in INDEX

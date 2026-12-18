@@ -19,6 +19,7 @@ const estado = {
   listaDeCategorias: [], // todas las categorías que admite la app
   presupuestos: [], // tope mensual por categoría: [{categoria, monto}]
   filtro: { texto: "", categoria: "" }, // búsqueda en la lista de gastos del mes
+  ingresos: [], // ingresos del mes que se muestra
 };
 
 // --- Fechas y formato ------------------------------------------------------
@@ -255,6 +256,94 @@ function pintarRitmo(comparacion) {
     texto += ` A este ritmo cerrarás el mes en ${dinero(comparacion.proyeccion)}.`;
   }
   elemento.textContent = texto;
+}
+
+// --- Ingresos y saldo -------------------------------------------------------
+
+/** Ingresos, gastos y lo que queda del mes. El saldo va en rojo si es negativo. */
+function pintarSaldo(saldo) {
+  $("saldo-ingresos").textContent = dinero(saldo.ingresos);
+  $("saldo-gastos").textContent = dinero(saldo.gastos);
+  $("saldo-total").textContent = dinero(saldo.saldo);
+  $("saldo-total").classList.toggle("negativo", saldo.saldo < 0);
+  $("saldo-total").classList.toggle("positivo", saldo.saldo > 0);
+  const ahorro = $("saldo-ahorro");
+  ahorro.hidden = saldo.ahorro_porcentaje === null;
+  if (ahorro.hidden) return;
+  ahorro.textContent =
+    saldo.saldo >= 0
+      ? `Ahorras el ${formatoCambio.format(saldo.ahorro_porcentaje).replace("+", "")}\u00a0% de lo que te entró.`
+      : `Gastaste ${dinero(-saldo.saldo)} más de lo que te entró.`;
+}
+
+function pintarIngresos() {
+  const filas = estado.ingresos.map((ingreso) => {
+    const descripcion = `${dinero(ingreso.monto)}, ${fechaLegible(ingreso.fecha)}`;
+    const borrar = el("button", {
+      type: "button",
+      className: "enlace peligro",
+      textContent: "Borrar",
+    });
+    borrar.setAttribute("aria-label", `Borrar ingreso: ${descripcion}`);
+    borrar.addEventListener("click", () => borrarIngreso(ingreso));
+    return el(
+      "li",
+      {},
+      el("span", { className: "nota", textContent: ingreso.nota || "Ingreso" }),
+      el("span", { className: "fecha", textContent: fechaLegible(ingreso.fecha) }),
+      el("span", { className: "monto", textContent: dinero(ingreso.monto) }),
+      borrar,
+    );
+  });
+  $("lista-ingresos").replaceChildren(...filas);
+  $("lista-ingresos").hidden = filas.length === 0;
+  $("vacio-ingresos").hidden = filas.length > 0;
+}
+
+function reiniciarIngreso() {
+  $("form-ingreso").reset();
+  $("ing-fecha").value = hoy();
+  $("ing-fecha").max = hoy();
+}
+
+async function guardarIngreso(evento) {
+  evento.preventDefault();
+  const formulario = $("form-ingreso");
+  const aviso = $("aviso-ingreso");
+  limpiarFormulario(formulario, aviso);
+  $("guardar-ingreso").disabled = true;
+  try {
+    const ingreso = await api("POST", "/api/ingresos", {
+      monto: $("ing-monto").value,
+      fecha: $("ing-fecha").value,
+      nota: $("ing-nota").value,
+    });
+    reiniciarIngreso();
+    aviso.textContent = "Ingreso agregado.";
+    aviso.className = "aviso ok";
+    estado.mes = ingreso.fecha.slice(0, 7); // muestra el mes del ingreso
+    await cargar();
+  } catch (error) {
+    mostrarErrorEn(formulario, "ing-", aviso, error);
+  } finally {
+    $("guardar-ingreso").disabled = false;
+  }
+}
+
+async function borrarIngreso(ingreso) {
+  const descripcion = `${dinero(ingreso.monto)} · ${ingreso.nota || "Ingreso"} · ${fechaLegible(ingreso.fecha)}`;
+  if (!confirm(`¿Borrar este ingreso? No se puede deshacer.\n\n${descripcion}`)) return;
+  const aviso = $("aviso-ingreso");
+  try {
+    await api("DELETE", `/api/ingresos/${ingreso.id}`);
+    aviso.textContent = "Ingreso borrado.";
+    aviso.className = "aviso ok";
+  } catch (error) {
+    if (!(error instanceof ErrorDeApi)) throw error;
+    aviso.textContent = error.message;
+    aviso.className = "aviso error";
+  }
+  await cargar().catch(mostrarError);
 }
 
 // --- Presupuestos -----------------------------------------------------------
@@ -685,20 +774,24 @@ let ultimaCarga = 0;
 async function cargar() {
   const carga = ++ultimaCarga;
   const mes = estado.mes;
-  const [gastos, meses, categorias, comparacion, presupuestos] = await Promise.all([
+  const [gastos, meses, categorias, comparacion, presupuestos, ingresos, saldo] = await Promise.all([
     api("GET", `/api/gastos?mes=${mes}`),
     api("GET", `/api/resumen/mensual?anio=${mes.slice(0, 4)}`),
     api("GET", `/api/resumen/categorias?mes=${mes}`),
     api("GET", `/api/resumen/comparacion?mes=${mes}`),
     api("GET", "/api/presupuestos"),
+    api("GET", `/api/ingresos?mes=${mes}`),
+    api("GET", `/api/resumen/saldo?mes=${mes}`),
   ]);
   if (carga !== ultimaCarga) return; // respuesta vieja: mientras tanto se pidió otro mes
-  Object.assign(estado, { gastos, meses, categorias, presupuestos });
+  Object.assign(estado, { gastos, meses, categorias, presupuestos, ingresos });
   $("exportar").href = `/api/gastos/exportar?mes=${mes}`;
   $("exportar").hidden = gastos.length === 0;
   pintarMes(meses.find((resumen) => resumen.mes === mes));
   pintarComparacion(comparacion);
   pintarRitmo(comparacion);
+  pintarSaldo(saldo);
+  pintarIngresos();
   pintarPresupuestos();
   pintarGastos();
   pintarGraficos();
@@ -1119,6 +1212,9 @@ async function entrar(evento) {
 async function salir() {
   await api("DELETE", "/api/sesion").catch(() => null);
   estado.gastos = [];
+  estado.ingresos = [];
+  limpiarFormulario($("form-ingreso"), $("aviso-ingreso"));
+  reiniciarIngreso();
   estado.filtro = { texto: "", categoria: "" };
   $("buscar").value = "";
   $("filtro-categoria").value = "";
@@ -1143,6 +1239,11 @@ async function iniciar() {
   $("categoria").replaceChildren(elige, ...config.categorias.map((nombre) => new Option(nombre)));
   $("filtro-categoria").append(...config.categorias.map((nombre) => new Option(nombre)));
   $("buscar").addEventListener("input", filtrarGastos);
+  $("etiqueta-ing-monto").textContent = `Monto (${config.moneda})`;
+  $("ing-nota").maxLength = config.nota_max_caracteres;
+  $("ing-fecha").min = `${config.anio_minimo}-01-01`;
+  reiniciarIngreso();
+  $("form-ingreso").addEventListener("submit", guardarIngreso);
   $("filtro-categoria").addEventListener("change", filtrarGastos);
   reiniciarFormulario();
 

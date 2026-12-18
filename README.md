@@ -39,6 +39,7 @@ La primera vez tarda unos segundos: crea un entorno virtual (`.venv`) e instala 
 - **Total del mes** y navegación entre meses.
 - **Comparación con el mes anterior:** bajo el total se ve cuánto más o menos gastaste (en verde si bajó, en rojo si subió).
 - **Presupuesto mensual por categoría:** con **Definir** pones un tope a cada categoría; una barra muestra cuánto llevas, se pone ámbar al llegar al 80 % y roja al pasarte.
+- **Ingresos y balance:** anota lo que te entra (sueldo, pagos, ventas) y ve ingresos, gastos y cuánto te queda en el mes, con el porcentaje que ahorras.
 - **Ritmo del mes:** cuánto gastas al día en promedio y, en el mes en curso, en cuánto cerrarás el mes si sigues así.
 - **Buscar y filtrar:** encima de la lista puedes buscar por nota o categoría (sin importar tildes) y filtrar por categoría; se muestra cuántos gastos coinciden y cuánto suman.
 - **Repetir un gasto:** el botón **Repetir** copia un gasto en el formulario con la fecha de hoy, ideal para gastos que se repiten.
@@ -174,6 +175,10 @@ Documentación interactiva en <http://127.0.0.1:8000/docs> (necesita internet pa
 | `PUT` | `/api/presupuestos` | Fija o cambia el tope de una categoría (`{"categoria", "monto"}`) |
 | `DELETE` | `/api/presupuestos/{categoria}` | Quita el tope de una categoría |
 | `GET` | `/api/gastos/exportar?mes=AAAA-MM` | Descarga los gastos en CSV (`mes` es opcional) |
+| `GET` | `/api/ingresos?mes=AAAA-MM` | Tus ingresos, del más reciente al más antiguo (`mes` es opcional) |
+| `POST` | `/api/ingresos` | Anota un ingreso (`{"monto", "fecha", "nota"}`) |
+| `DELETE` | `/api/ingresos/{id}` | Borra un ingreso |
+| `GET` | `/api/resumen/saldo?mes=AAAA-MM` | Ingresos, gastos y saldo del mes |
 | `GET` | `/api/admin/cuentas` | Lista las cuentas (solo administradores) |
 | `POST` | `/api/admin/cuentas` | Crea una cuenta, opcionalmente administradora |
 | `PATCH` | `/api/admin/cuentas/{id}` | Cambia nombre, contraseña o rol (lo que no se envía queda igual) |
