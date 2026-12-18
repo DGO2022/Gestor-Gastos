@@ -109,6 +109,12 @@
           <summary>Ver datos en tabla</summary>
           <table id="tabla-categorias"></table>
         </details>
+        <div class="cabecera-presupuestos">
+          <h4 id="titulo-presupuestos">Presupuestos del mes</h4>
+          <button type="button" id="editar-presupuestos" class="boton secundario">Definir</button>
+        </div>
+        <ul class="presupuestos" id="lista-presupuestos" aria-labelledby="titulo-presupuestos"></ul>
+        <p class="vacio" id="vacio-presupuestos">Pon un tope mensual a tus categorías y verás aquí cuánto te queda.</p>
       </section>
 
       <section class="tarjeta" aria-labelledby="titulo-meses">
@@ -231,6 +237,21 @@
       <div class="botones-dialogo">
         <button type="button" class="boton" data-cerrar>Cancelar</button>
         <button type="submit" id="guardar-cuenta" class="boton primario">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dialogo-presupuestos" aria-labelledby="titulo-dialogo-presupuestos"
+          aria-describedby="detalle-presupuestos">
+    <form id="form-presupuestos" novalidate>
+      <h2 id="titulo-dialogo-presupuestos">Presupuesto mensual</h2>
+      <p id="detalle-presupuestos" class="detalle-dialogo">Cuánto quieres gastar como máximo cada mes
+        en cada categoría. Deja vacío lo que no quieras limitar.</p>
+      <div id="campos-presupuestos" class="campos-presupuestos"></div>
+      <p id="aviso-presupuestos" class="aviso" role="status"></p>
+      <div class="botones-dialogo">
+        <button type="button" class="boton" data-cerrar>Cancelar</button>
+        <button type="submit" id="guardar-presupuestos" class="boton primario">Guardar</button>
       </div>
     </form>
   </dialog>

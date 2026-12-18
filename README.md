@@ -38,6 +38,7 @@ La primera vez tarda unos segundos: crea un entorno virtual (`.venv`) e instala 
 - **Editar y borrar** cualquier gasto (el borrado pide confirmación).
 - **Total del mes** y navegación entre meses.
 - **Comparación con el mes anterior:** bajo el total se ve cuánto más o menos gastaste (en verde si bajó, en rojo si subió).
+- **Presupuesto mensual por categoría:** con **Definir** pones un tope a cada categoría; una barra muestra cuánto llevas, se pone ámbar al llegar al 80 % y roja al pasarte.
 - **Exportar a CSV:** el botón **Exportar a CSV** descarga los gastos del mes para abrirlos en Excel (con tildes y ñ correctas).
 - **Gráfico por categoría:** en qué se fue el dinero del mes, de mayor a menor.
 - **Gráfico por mes:** los 12 meses del año; al hacer clic en un mes, se muestra.
@@ -166,6 +167,9 @@ Documentación interactiva en <http://127.0.0.1:8000/docs> (necesita internet pa
 | `GET` | `/api/resumen/mensual?anio=AAAA` | Total de cada uno de los 12 meses del año |
 | `GET` | `/api/resumen/categorias?mes=AAAA-MM` | Total por categoría, de mayor a menor |
 | `GET` | `/api/resumen/comparacion?mes=AAAA-MM` | El mes frente al anterior, en total y por categoría |
+| `GET` | `/api/presupuestos` | Tus topes de gasto mensual por categoría |
+| `PUT` | `/api/presupuestos` | Fija o cambia el tope de una categoría (`{"categoria", "monto"}`) |
+| `DELETE` | `/api/presupuestos/{categoria}` | Quita el tope de una categoría |
 | `GET` | `/api/gastos/exportar?mes=AAAA-MM` | Descarga los gastos en CSV (`mes` es opcional) |
 | `GET` | `/api/admin/cuentas` | Lista las cuentas (solo administradores) |
 | `POST` | `/api/admin/cuentas` | Crea una cuenta, opcionalmente administradora |
@@ -236,6 +240,5 @@ docs/                   Capturas de este README
 
 ## Ideas para seguir
 
-- Presupuesto mensual por categoría, con aviso al superarlo.
 - Categorías personalizadas desde la web.
 - Recuperar la contraseña por correo.
