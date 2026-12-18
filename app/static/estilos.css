@@ -392,6 +392,28 @@ h3 {
   color: var(--tinta-3);
 }
 
+.comparacion {
+  padding: 0.25rem 0.75rem;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--tinta-2);
+  background: var(--segmento);
+  border-radius: 980px;
+  transition:
+    color 0.2s var(--curva),
+    background-color 0.2s var(--curva);
+}
+
+.comparacion.sube {
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+}
+
+.comparacion.baja {
+  color: var(--exito);
+  background: color-mix(in srgb, var(--exito) 10%, transparent);
+}
+
 /* --- Gráficos ------------------------------------------------------------ */
 
 .graficos {

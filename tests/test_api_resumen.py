@@ -167,3 +167,83 @@ def test_el_listado_y_los_dos_resumenes_cuadran_entre_si(cliente, crear):
     assert centimos_listado == 125456
     assert junio["total"] == 1254.56
     assert round(sum(fila["total"] for fila in por_categoria), 2) == 1254.56
+
+
+# --- comparación con el mes anterior -------------------------------------
+
+COMPARACION = "/api/resumen/comparacion"
+
+
+def test_compara_el_mes_con_el_anterior(cliente, crear):
+    crear(fecha="2026-05-10", monto="100", categoria="Alimentación")
+    crear(fecha="2026-05-20", monto="50", categoria="Transporte")
+    crear(fecha="2026-06-02", monto="130.10", categoria="Alimentación")
+    crear(fecha="2026-06-05", monto="20", categoria="Ocio")
+
+    respuesta = cliente.get(COMPARACION, params={"mes": "2026-06"})
+
+    assert respuesta.status_code == 200
+    assert respuesta.json() == {
+        "mes": "2026-06",
+        "mes_anterior": "2026-05",
+        "total": 150.1,
+        "total_anterior": 150.0,
+        "diferencia": 0.1,
+        "porcentaje": 0.1,
+        "categorias": [
+            {
+                "categoria": "Alimentación",
+                "total": 130.1,
+                "total_anterior": 100.0,
+                "diferencia": 30.1,
+            },
+            {"categoria": "Ocio", "total": 20.0, "total_anterior": 0.0, "diferencia": 20.0},
+            {"categoria": "Transporte", "total": 0.0, "total_anterior": 50.0, "diferencia": -50.0},
+        ],
+    }
+
+
+def test_sin_mes_compara_el_mes_actual(cliente, crear):
+    crear(fecha="2026-06-10", monto="10")
+
+    datos = cliente.get(COMPARACION).json()
+
+    assert (datos["mes"], datos["mes_anterior"], datos["total"]) == ("2026-06", "2026-05", 10.0)
+
+
+def test_en_enero_compara_con_diciembre_del_anio_anterior(cliente, crear):
+    crear(fecha="2025-12-31", monto="40")
+    crear(fecha="2026-01-01", monto="30")
+
+    datos = cliente.get(COMPARACION, params={"mes": "2026-01"}).json()
+
+    assert datos["mes_anterior"] == "2025-12"
+    assert datos["total_anterior"] == 40.0
+    assert (datos["diferencia"], datos["porcentaje"]) == (-10.0, -25.0)
+
+
+def test_sin_gastos_el_mes_anterior_no_hay_porcentaje(cliente, crear):
+    crear(fecha="2026-06-10", monto="10")
+
+    assert cliente.get(COMPARACION, params={"mes": "2026-06"}).json()["porcentaje"] is None
+
+
+def test_sin_gastos_en_ninguno_de_los_dos_meses(cliente):
+    datos = cliente.get(COMPARACION, params={"mes": "2026-06"}).json()
+
+    assert (datos["total"], datos["diferencia"], datos["categorias"]) == (0.0, 0.0, [])
+
+
+def test_la_comparacion_solo_mira_los_gastos_propios(cliente, otro_cliente, crear):
+    crear(fecha="2026-06-10", monto="99")
+
+    assert otro_cliente.get(COMPARACION, params={"mes": "2026-06"}).json()["total"] == 0.0
+
+
+def test_la_comparacion_exige_sesion(anonimo):
+    assert anonimo.get(COMPARACION).status_code == 401
+
+
+@pytest.mark.parametrize("mes", ["2026-13", "26-06", "junio"])
+def test_la_comparacion_rechaza_un_mes_mal_escrito(cliente, mes):
+    assert cliente.get(COMPARACION, params={"mes": mes}).status_code == 422
