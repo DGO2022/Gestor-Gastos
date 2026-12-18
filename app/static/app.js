@@ -18,6 +18,7 @@ const estado = {
   categorias: [], // total por categoría del mes que se muestra
   listaDeCategorias: [], // todas las categorías que admite la app
   presupuestos: [], // tope mensual por categoría: [{categoria, monto}]
+  filtro: { texto: "", categoria: "" }, // búsqueda en la lista de gastos del mes
 };
 
 // --- Fechas y formato ------------------------------------------------------
@@ -244,6 +245,18 @@ function pintarComparacion(comparacion) {
   elemento.classList.toggle("baja", diferencia < 0);
 }
 
+/** "Vas S/ 12.40 al día. A este ritmo cerrarás el mes en S/ 372.00." */
+function pintarRitmo(comparacion) {
+  const elemento = $("total-ritmo");
+  elemento.hidden = comparacion.total === 0;
+  if (elemento.hidden) return;
+  let texto = `${dinero(comparacion.promedio_diario)} al día en promedio.`;
+  if (comparacion.proyeccion !== null) {
+    texto += ` A este ritmo cerrarás el mes en ${dinero(comparacion.proyeccion)}.`;
+  }
+  elemento.textContent = texto;
+}
+
 // --- Presupuestos -----------------------------------------------------------
 
 /** Una barra por categoría con tope: lo gastado este mes frente a su presupuesto. */
@@ -358,10 +371,53 @@ async function guardarPresupuestos(evento) {
   }
 }
 
+/** Sin tildes ni mayúsculas, para que "cafe" encuentre "Café". */
+function normalizar(texto) {
+  return texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+function coincideConFiltro(gasto) {
+  const { texto, categoria } = estado.filtro;
+  if (categoria && gasto.categoria !== categoria) return false;
+  if (!texto) return true;
+  return normalizar(`${gasto.nota} ${gasto.categoria}`).includes(normalizar(texto));
+}
+
 function pintarGastos() {
-  $("lista-gastos").replaceChildren(...estado.gastos.map(filaDeGasto));
-  $("tabla-gastos").hidden = estado.gastos.length === 0;
-  $("vacio-gastos").hidden = estado.gastos.length > 0;
+  const hayGastos = estado.gastos.length > 0;
+  const filtrando = Boolean(estado.filtro.texto || estado.filtro.categoria);
+  const visibles = estado.gastos.filter(coincideConFiltro);
+  $("lista-gastos").replaceChildren(...visibles.map(filaDeGasto));
+  $("tabla-gastos").hidden = visibles.length === 0;
+  $("vacio-gastos").hidden = hayGastos;
+  $("filtros").hidden = !hayGastos;
+  $("sin-coincidencias").hidden = !hayGastos || visibles.length > 0;
+  $("resumen-filtro").hidden = !hayGastos || !filtrando || visibles.length === 0;
+  if (filtrando && visibles.length > 0) {
+    // Se suma en céntimos para no arrastrar errores de redondeo de los decimales.
+    const centimos = visibles.reduce((suma, gasto) => suma + Math.round(gasto.monto * 100), 0);
+    $("resumen-filtro").textContent =
+      `${cuantosGastos(visibles.length)} · ${dinero(centimos / 100)} en total`;
+  }
+}
+
+function filtrarGastos() {
+  estado.filtro = {
+    texto: $("buscar").value.trim(),
+    categoria: $("filtro-categoria").value,
+  };
+  pintarGastos();
+}
+
+/** Copia un gasto en el formulario con la fecha de hoy, para registrar uno igual. */
+function repetirGasto(gasto) {
+  reiniciarFormulario();
+  $("monto").value = gasto.monto.toFixed(2);
+  $("categoria").value = gasto.categoria;
+  $("nota").value = gasto.nota;
+  avisar("Revisa los datos y pulsa Agregar gasto.");
+  pintarGastos();
+  $("monto").focus();
 }
 
 function filaDeGasto(gasto) {
@@ -376,6 +432,9 @@ function filaDeGasto(gasto) {
   });
   borrar.setAttribute("aria-label", `Borrar gasto: ${descripcion}`);
   borrar.addEventListener("click", () => borrarGasto(gasto));
+  const repetir = el("button", { type: "button", className: "enlace", textContent: "Repetir" });
+  repetir.setAttribute("aria-label", `Repetir gasto hoy: ${descripcion}`);
+  repetir.addEventListener("click", () => repetirGasto(gasto));
 
   return el(
     "tr",
@@ -384,7 +443,7 @@ function filaDeGasto(gasto) {
     el("td", { className: "categoria", textContent: gasto.categoria }),
     el("td", { className: "nota", textContent: gasto.nota }),
     el("td", { className: "numero", textContent: dinero(gasto.monto) }),
-    el("td", { className: "acciones-fila" }, editar, borrar),
+    el("td", { className: "acciones-fila" }, repetir, editar, borrar),
   );
 }
 
@@ -639,6 +698,7 @@ async function cargar() {
   $("exportar").hidden = gastos.length === 0;
   pintarMes(meses.find((resumen) => resumen.mes === mes));
   pintarComparacion(comparacion);
+  pintarRitmo(comparacion);
   pintarPresupuestos();
   pintarGastos();
   pintarGraficos();
@@ -1059,6 +1119,9 @@ async function entrar(evento) {
 async function salir() {
   await api("DELETE", "/api/sesion").catch(() => null);
   estado.gastos = [];
+  estado.filtro = { texto: "", categoria: "" };
+  $("buscar").value = "";
+  $("filtro-categoria").value = "";
   mostrarAcceso();
 }
 
@@ -1078,6 +1141,9 @@ async function iniciar() {
   elige.disabled = true;
   elige.hidden = true;
   $("categoria").replaceChildren(elige, ...config.categorias.map((nombre) => new Option(nombre)));
+  $("filtro-categoria").append(...config.categorias.map((nombre) => new Option(nombre)));
+  $("buscar").addEventListener("input", filtrarGastos);
+  $("filtro-categoria").addEventListener("change", filtrarGastos);
   reiniciarFormulario();
 
   $("formulario").addEventListener("submit", guardar);

@@ -1306,3 +1306,35 @@ dialog .aviso:empty {
   max-height: 55vh;
   overflow-y: auto;
 }
+
+/* --- Ritmo del mes y búsqueda en la lista ----------------------------------- */
+
+.ritmo {
+  margin: 0.5rem 0 0;
+  font-size: 0.9375rem;
+  color: var(--tinta-2);
+}
+
+.filtros {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.filtros .campo {
+  margin: 0;
+}
+
+@media (min-width: 36rem) {
+  .filtros {
+    grid-template-columns: 2fr 1fr;
+  }
+}
+
+.resumen-filtro {
+  margin: 0 0 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--tinta-2);
+}

@@ -94,6 +94,7 @@
         <span id="total-detalle" class="detalle"></span>
         <span id="total-comparacion" class="comparacion" hidden></span>
       </p>
+      <p class="ritmo" id="total-ritmo" hidden></p>
     </section>
 
     <div class="graficos">
@@ -136,6 +137,18 @@
         <h3 id="titulo-lista">Gastos del mes</h3>
         <a class="boton secundario" id="exportar" href="/api/gastos/exportar" download hidden>Exportar a CSV</a>
       </div>
+      <div class="filtros" id="filtros" role="search" hidden>
+        <div class="campo">
+          <input id="buscar" type="search" placeholder="Buscar por nota o categoría" autocomplete="off"
+                 aria-label="Buscar gastos por nota o categoría">
+        </div>
+        <div class="campo">
+          <select id="filtro-categoria" aria-label="Filtrar por categoría">
+            <option value="">Todas las categorías</option>
+          </select>
+        </div>
+      </div>
+      <p class="resumen-filtro" id="resumen-filtro" aria-live="polite" hidden></p>
       <div class="tabla-contenedor">
         <table id="tabla-gastos" hidden>
           <thead>
@@ -151,6 +164,7 @@
         </table>
       </div>
       <p class="vacio" id="vacio-gastos" hidden>Aún no hay gastos en este mes.</p>
+      <p class="vacio" id="sin-coincidencias" hidden>Ningún gasto de este mes coincide con la búsqueda.</p>
     </section>
   </main>
 

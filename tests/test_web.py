@@ -105,3 +105,10 @@ def test_la_pagina_tiene_el_boton_de_exportar_oculto_al_cargar():
 def test_la_pagina_tiene_el_dialogo_de_presupuestos_cerrado_al_cargar():
     assert re.search(r'<dialog id="dialogo-presupuestos"', INDEX)
     assert 'id="editar-presupuestos"' in INDEX
+
+
+def test_la_busqueda_y_el_ritmo_empiezan_ocultos_hasta_que_hay_gastos():
+    assert '<div class="filtros" id="filtros" role="search" hidden>' in INDEX
+    assert '<p class="ritmo" id="total-ritmo" hidden></p>' in INDEX
+    assert re.search(r'id="sin-coincidencias" hidden', INDEX)
+    assert 'id="filtro-categoria"' in INDEX

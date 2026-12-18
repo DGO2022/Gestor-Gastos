@@ -39,6 +39,9 @@ La primera vez tarda unos segundos: crea un entorno virtual (`.venv`) e instala 
 - **Total del mes** y navegación entre meses.
 - **Comparación con el mes anterior:** bajo el total se ve cuánto más o menos gastaste (en verde si bajó, en rojo si subió).
 - **Presupuesto mensual por categoría:** con **Definir** pones un tope a cada categoría; una barra muestra cuánto llevas, se pone ámbar al llegar al 80 % y roja al pasarte.
+- **Ritmo del mes:** cuánto gastas al día en promedio y, en el mes en curso, en cuánto cerrarás el mes si sigues así.
+- **Buscar y filtrar:** encima de la lista puedes buscar por nota o categoría (sin importar tildes) y filtrar por categoría; se muestra cuántos gastos coinciden y cuánto suman.
+- **Repetir un gasto:** el botón **Repetir** copia un gasto en el formulario con la fecha de hoy, ideal para gastos que se repiten.
 - **Exportar a CSV:** el botón **Exportar a CSV** descarga los gastos del mes para abrirlos en Excel (con tildes y ñ correctas).
 - **Gráfico por categoría:** en qué se fue el dinero del mes, de mayor a menor.
 - **Gráfico por mes:** los 12 meses del año; al hacer clic en un mes, se muestra.
