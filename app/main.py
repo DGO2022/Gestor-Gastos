@@ -4,6 +4,7 @@ import csv
 import io
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response
@@ -24,6 +25,7 @@ from app.esquemas import (
     DatosInvalidos,
     Gasto,
     GastoEntrada,
+    Presupuesto,
     SesionAbierta,
     TotalCategoria,
     TotalMes,
@@ -418,6 +420,32 @@ def resumen_mensual(usuario: Usuario, conexion: Conexion, anio: Anio = None):
 def resumen_por_categoria(usuario: Usuario, conexion: Conexion, mes: Mes = None):
     """Total gastado por categoría, de mayor a menor. Con `mes`, solo el de ese mes."""
     return db.resumen_por_categoria(conexion, usuario["id"], mes)
+
+
+# --- Presupuestos -------------------------------------------------------
+
+Categoria = Annotated[str, Path(description="Una de las categorías de /api/config")]
+
+
+@app.get("/api/presupuestos", response_model=list[Presupuesto])
+def listar_presupuestos(usuario: Usuario, conexion: Conexion):
+    """Los topes de gasto mensual por categoría que fijó quien tiene la sesión."""
+    return db.listar_presupuestos(conexion, usuario["id"])
+
+
+@app.put("/api/presupuestos", response_model=Presupuesto)
+def guardar_presupuesto(presupuesto: Presupuesto, usuario: Usuario, conexion: Conexion):
+    """Fija o cambia el tope mensual de una categoría."""
+    return db.guardar_presupuesto(
+        conexion, usuario["id"], presupuesto.categoria, Decimal(str(presupuesto.monto))
+    )
+
+
+@app.delete("/api/presupuestos/{categoria}", status_code=204)
+def borrar_presupuesto(categoria: Categoria, usuario: Usuario, conexion: Conexion) -> None:
+    """Quita el tope de una categoría: deja de tener límite."""
+    if not db.borrar_presupuesto(conexion, usuario["id"], categoria):
+        raise HTTPException(status_code=404, detail="Esa categoría no tiene presupuesto")
 
 
 def _mes_anterior(mes: str) -> str:

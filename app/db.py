@@ -97,6 +97,12 @@ def _esquema(es_postgres: bool) -> tuple[str, str]:
         fecha          TEXT NOT NULL CHECK ({fecha_iso}),
         nota           TEXT NOT NULL DEFAULT ''
     );
+    CREATE TABLE IF NOT EXISTS presupuestos (
+        usuario_id     {entero} NOT NULL REFERENCES usuarios (id) ON DELETE CASCADE,
+        categoria      TEXT NOT NULL,
+        monto_centimos {entero} NOT NULL CHECK (monto_centimos > 0),
+        PRIMARY KEY (usuario_id, categoria)
+    );
     """
     indices = """
     CREATE INDEX IF NOT EXISTS idx_gastos_usuario_fecha ON gastos (usuario_id, fecha);
@@ -110,6 +116,7 @@ def _esquema(es_postgres: bool) -> tuple[str, str]:
     ALTER TABLE usuarios ENABLE ROW LEVEL SECURITY;
     ALTER TABLE sesiones ENABLE ROW LEVEL SECURITY;
     ALTER TABLE gastos ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE presupuestos ENABLE ROW LEVEL SECURITY;
     """
     return tablas, indices
 
@@ -507,6 +514,43 @@ def resumen_mensual(conexion: Conexion, usuario_id: int, anio: int) -> list[dict
     for fila in filas:
         resumen[fila["mes"]] = {"total": fila["centimos"] / 100, "cantidad": fila["cantidad"]}
     return [{"mes": mes, **datos} for mes, datos in resumen.items()]
+
+
+# --- Presupuestos (un tope mensual por categoría) -------------------------
+
+
+def listar_presupuestos(conexion: Conexion, usuario_id: int) -> list[dict]:
+    """Los topes que la persona fijó, en el orden de la lista de categorías."""
+    filas = conexion.ejecutar(
+        "SELECT categoria, monto_centimos FROM presupuestos WHERE usuario_id = ?", (usuario_id,)
+    )
+    orden = {categoria: i for i, categoria in enumerate(config.CATEGORIAS)}
+    presupuestos = [
+        {"categoria": fila["categoria"], "monto": fila["monto_centimos"] / 100} for fila in filas
+    ]
+    # Una categoría que ya no está en la lista (se quitó de config.py) va al final.
+    presupuestos.sort(key=lambda p: (orden.get(p["categoria"], len(orden)), p["categoria"]))
+    return presupuestos
+
+
+def guardar_presupuesto(conexion: Conexion, usuario_id: int, categoria: str, monto) -> dict:
+    """Crea o cambia el tope mensual de una categoría."""
+    conexion.ejecutar(
+        "INSERT INTO presupuestos (usuario_id, categoria, monto_centimos) VALUES (?, ?, ?)"
+        " ON CONFLICT (usuario_id, categoria) DO UPDATE"
+        " SET monto_centimos = excluded.monto_centimos",
+        (usuario_id, categoria, int(monto * 100)),
+    )
+    conexion.confirmar()
+    return {"categoria": categoria, "monto": float(monto)}
+
+
+def borrar_presupuesto(conexion: Conexion, usuario_id: int, categoria: str) -> bool:
+    cursor = conexion.ejecutar(
+        "DELETE FROM presupuestos WHERE usuario_id = ? AND categoria = ?", (usuario_id, categoria)
+    )
+    conexion.confirmar()
+    return cursor.rowcount > 0
 
 
 def resumen_por_categoria(
