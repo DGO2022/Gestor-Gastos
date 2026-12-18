@@ -232,6 +232,27 @@ class TotalCategoria(BaseModel):
     cantidad: int
 
 
+class CategoriaComparada(BaseModel):
+    """Lo gastado en una categoría este mes y el anterior."""
+
+    categoria: str
+    total: float
+    total_anterior: float
+    diferencia: float  # positiva: se gastó más que el mes anterior
+
+
+class Comparacion(BaseModel):
+    """Un mes frente al anterior: cuánto subió o bajó el gasto, en total y por categoría."""
+
+    mes: str
+    mes_anterior: str
+    total: float
+    total_anterior: float
+    diferencia: float
+    porcentaje: float | None  # None si el mes anterior no tuvo gastos: no hay base para comparar
+    categorias: list[CategoriaComparada]
+
+
 class Configuracion(BaseModel):
     """Lo que la web necesita saber para pintar el formulario y los montos."""
 

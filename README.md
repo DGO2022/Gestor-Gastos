@@ -37,6 +37,8 @@ La primera vez tarda unos segundos: crea un entorno virtual (`.venv`) e instala 
 - **Registrar** gastos con monto, categoría, fecha y nota.
 - **Editar y borrar** cualquier gasto (el borrado pide confirmación).
 - **Total del mes** y navegación entre meses.
+- **Comparación con el mes anterior:** bajo el total se ve cuánto más o menos gastaste (en verde si bajó, en rojo si subió).
+- **Exportar a CSV:** el botón **Exportar a CSV** descarga los gastos del mes para abrirlos en Excel (con tildes y ñ correctas).
 - **Gráfico por categoría:** en qué se fue el dinero del mes, de mayor a menor.
 - **Gráfico por mes:** los 12 meses del año; al hacer clic en un mes, se muestra.
 - **Validaciones en el backend**, con el mensaje de error bajo cada campo.
@@ -117,7 +119,8 @@ Crea la cuenta **antes** de poner la variable: si la variable nombra una cuenta 
 - Nadie puede borrarse ni quitarse el rol a sí mismo, y la base de datos impide quedarse sin administradores.
 - Cambiar la contraseña de una cuenta cierra todas sus sesiones abiertas.
 - En Supabase, la seguridad por filas (RLS) cierra las tablas a su API pública.
-- Cabeceras `X-Frame-Options`, `X-Content-Type-Options`, HSTS y CSP que solo permite archivos del propio servidor.
+- Cabeceras `X-Frame-Options`, `X-Content-Type-Options`, HSTS, `Permissions-Policy` y CSP que solo permite archivos del propio servidor y prohíbe incrustar la página en otra web.
+- Al exportar a CSV, una nota que empieza con `=`, `+`, `-` o `@` se guarda con un apóstrofo delante, para que Excel no la ejecute como fórmula.
 
 ## Tus datos en local
 
@@ -162,6 +165,8 @@ Documentación interactiva en <http://127.0.0.1:8000/docs> (necesita internet pa
 | `DELETE` | `/api/gastos/{id}` | Borra un gasto |
 | `GET` | `/api/resumen/mensual?anio=AAAA` | Total de cada uno de los 12 meses del año |
 | `GET` | `/api/resumen/categorias?mes=AAAA-MM` | Total por categoría, de mayor a menor |
+| `GET` | `/api/resumen/comparacion?mes=AAAA-MM` | El mes frente al anterior, en total y por categoría |
+| `GET` | `/api/gastos/exportar?mes=AAAA-MM` | Descarga los gastos en CSV (`mes` es opcional) |
 | `GET` | `/api/admin/cuentas` | Lista las cuentas (solo administradores) |
 | `POST` | `/api/admin/cuentas` | Crea una cuenta, opcionalmente administradora |
 | `PATCH` | `/api/admin/cuentas/{id}` | Cambia nombre, contraseña o rol (lo que no se envía queda igual) |
@@ -231,7 +236,6 @@ docs/                   Capturas de este README
 
 ## Ideas para seguir
 
-- Exportar a CSV o Excel.
 - Presupuesto mensual por categoría, con aviso al superarlo.
 - Categorías personalizadas desde la web.
 - Recuperar la contraseña por correo.

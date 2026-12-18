@@ -213,6 +213,35 @@ function pintarMes(resumenDelMes) {
     `${cuantosGastos(resumenDelMes.cantidad)} en ${nombreDeMes(estado.mes)}`;
 }
 
+const formatoCambio = new Intl.NumberFormat(undefined, {
+  maximumFractionDigits: 1,
+  signDisplay: "exceptZero",
+});
+
+/** "S/ 45.00 más que en mayo (+12%)": cómo va el mes frente al anterior. */
+function pintarComparacion(comparacion) {
+  const elemento = $("total-comparacion");
+  const huboGastos = comparacion.total > 0 || comparacion.total_anterior > 0;
+  elemento.hidden = !huboGastos;
+  if (!huboGastos) return;
+  const anterior = nombreDeMes(comparacion.mes_anterior);
+  const diferencia = comparacion.diferencia;
+  let texto;
+  if (diferencia === 0) {
+    texto = `Lo mismo que en ${anterior}`;
+  } else {
+    const cuanto = dinero(Math.abs(diferencia));
+    texto = `${cuanto} ${diferencia > 0 ? "más" : "menos"} que en ${anterior}`;
+    if (comparacion.porcentaje !== null) {
+      texto += ` (${formatoCambio.format(comparacion.porcentaje)}\u00a0%)`;
+    }
+  }
+  elemento.textContent = texto;
+  // Gastar menos se marca en verde y gastar más en rojo; igual, en gris.
+  elemento.classList.toggle("sube", diferencia > 0);
+  elemento.classList.toggle("baja", diferencia < 0);
+}
+
 function pintarGastos() {
   $("lista-gastos").replaceChildren(...estado.gastos.map(filaDeGasto));
   $("tabla-gastos").hidden = estado.gastos.length === 0;
@@ -481,16 +510,18 @@ let ultimaCarga = 0;
 async function cargar() {
   const carga = ++ultimaCarga;
   const mes = estado.mes;
-  const [gastos, meses, categorias] = await Promise.all([
+  const [gastos, meses, categorias, comparacion] = await Promise.all([
     api("GET", `/api/gastos?mes=${mes}`),
     api("GET", `/api/resumen/mensual?anio=${mes.slice(0, 4)}`),
     api("GET", `/api/resumen/categorias?mes=${mes}`),
+    api("GET", `/api/resumen/comparacion?mes=${mes}`),
   ]);
   if (carga !== ultimaCarga) return; // respuesta vieja: mientras tanto se pidió otro mes
   Object.assign(estado, { gastos, meses, categorias });
   $("exportar").href = `/api/gastos/exportar?mes=${mes}`;
   $("exportar").hidden = gastos.length === 0;
   pintarMes(meses.find((resumen) => resumen.mes === mes));
+  pintarComparacion(comparacion);
   pintarGastos();
   pintarGraficos();
 }

@@ -16,6 +16,7 @@ from app.config import ANIO_MINIMO
 from app.esquemas import (
     Acceso,
     CambiosDeCuenta,
+    Comparacion,
     Configuracion,
     Cuenta,
     CuentaNueva,
@@ -417,6 +418,54 @@ def resumen_mensual(usuario: Usuario, conexion: Conexion, anio: Anio = None):
 def resumen_por_categoria(usuario: Usuario, conexion: Conexion, mes: Mes = None):
     """Total gastado por categoría, de mayor a menor. Con `mes`, solo el de ese mes."""
     return db.resumen_por_categoria(conexion, usuario["id"], mes)
+
+
+def _mes_anterior(mes: str) -> str:
+    anio, numero = int(mes[:4]), int(mes[5:])
+    return f"{anio - 1}-12" if numero == 1 else f"{anio}-{numero - 1:02d}"
+
+
+def _en_centimos(monto: float) -> int:
+    return round(monto * 100)
+
+
+@app.get("/api/resumen/comparacion", response_model=Comparacion)
+def comparar_con_mes_anterior(usuario: Usuario, conexion: Conexion, mes: Mes = None):
+    """Compara lo gastado en un mes (el actual si no se indica) con el mes anterior."""
+    mes = mes or esquemas.hoy().strftime("%Y-%m")
+    anterior = _mes_anterior(mes)
+    # Se cuenta en céntimos para que las restas no arrastren errores de redondeo.
+    actuales = {
+        fila["categoria"]: _en_centimos(fila["total"])
+        for fila in db.resumen_por_categoria(conexion, usuario["id"], mes)
+    }
+    previos = {
+        fila["categoria"]: _en_centimos(fila["total"])
+        for fila in db.resumen_por_categoria(conexion, usuario["id"], anterior)
+    }
+    total, total_anterior = sum(actuales.values()), sum(previos.values())
+    categorias = [
+        {
+            "categoria": categoria,
+            "total": actuales.get(categoria, 0) / 100,
+            "total_anterior": previos.get(categoria, 0) / 100,
+            "diferencia": (actuales.get(categoria, 0) - previos.get(categoria, 0)) / 100,
+        }
+        for categoria in actuales.keys() | previos.keys()
+    ]
+    # Primero lo que más subió; así se ve de un vistazo dónde se fue el dinero.
+    categorias.sort(key=lambda fila: (-fila["diferencia"], fila["categoria"]))
+    return {
+        "mes": mes,
+        "mes_anterior": anterior,
+        "total": total / 100,
+        "total_anterior": total_anterior / 100,
+        "diferencia": (total - total_anterior) / 100,
+        "porcentaje": round((total - total_anterior) * 100 / total_anterior, 1)
+        if total_anterior
+        else None,
+        "categorias": categorias,
+    }
 
 
 # --- Página web ----------------------------------------------------------
