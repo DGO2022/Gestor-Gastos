@@ -275,6 +275,8 @@ class Comparacion(BaseModel):
     total_anterior: float
     diferencia: float
     porcentaje: float | None  # None si el mes anterior no tuvo gastos: no hay base para comparar
+    promedio_diario: float  # lo gastado por día: hasta hoy en el mes en curso, o en todo el mes
+    proyeccion: float | None  # solo el mes en curso: cuánto se gastará si se sigue a este ritmo
     categorias: list[CategoriaComparada]
 
 

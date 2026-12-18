@@ -1,5 +1,6 @@
 """Punto de entrada: la API bajo /api y la página web en /."""
 
+import calendar
 import csv
 import io
 from contextlib import asynccontextmanager
@@ -457,6 +458,19 @@ def _en_centimos(monto: float) -> int:
     return round(monto * 100)
 
 
+def _ritmo(mes: str, total_centimos: int) -> tuple[float, float | None]:
+    """Promedio por día del mes y, si es el mes en curso, cuánto se gastará a ese ritmo."""
+    hoy = esquemas.hoy()
+    mes_de_hoy = hoy.strftime("%Y-%m")
+    if mes > mes_de_hoy:
+        return 0.0, None  # un mes que no empieza aún no tiene ritmo
+    dias_del_mes = calendar.monthrange(int(mes[:4]), int(mes[5:]))[1]
+    dias = hoy.day if mes == mes_de_hoy else dias_del_mes
+    promedio = round(total_centimos / dias) / 100
+    proyeccion = round(total_centimos * dias_del_mes / dias) / 100 if mes == mes_de_hoy else None
+    return promedio, proyeccion
+
+
 @app.get("/api/resumen/comparacion", response_model=Comparacion)
 def comparar_con_mes_anterior(usuario: Usuario, conexion: Conexion, mes: Mes = None):
     """Compara lo gastado en un mes (el actual si no se indica) con el mes anterior."""
@@ -483,6 +497,7 @@ def comparar_con_mes_anterior(usuario: Usuario, conexion: Conexion, mes: Mes = N
     ]
     # Primero lo que más subió; así se ve de un vistazo dónde se fue el dinero.
     categorias.sort(key=lambda fila: (-fila["diferencia"], fila["categoria"]))
+    promedio_diario, proyeccion = _ritmo(mes, total)
     return {
         "mes": mes,
         "mes_anterior": anterior,
@@ -492,6 +507,8 @@ def comparar_con_mes_anterior(usuario: Usuario, conexion: Conexion, mes: Mes = N
         "porcentaje": round((total - total_anterior) * 100 / total_anterior, 1)
         if total_anterior
         else None,
+        "promedio_diario": promedio_diario,
+        "proyeccion": proyeccion,
         "categorias": categorias,
     }
 

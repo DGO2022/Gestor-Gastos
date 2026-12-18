@@ -190,6 +190,8 @@ def test_compara_el_mes_con_el_anterior(cliente, crear):
         "total_anterior": 150.0,
         "diferencia": 0.1,
         "porcentaje": 0.1,
+        "promedio_diario": 10.01,
+        "proyeccion": 300.2,
         "categorias": [
             {
                 "categoria": "Alimentación",
@@ -232,6 +234,36 @@ def test_sin_gastos_en_ninguno_de_los_dos_meses(cliente):
     datos = cliente.get(COMPARACION, params={"mes": "2026-06"}).json()
 
     assert (datos["total"], datos["diferencia"], datos["categorias"]) == (0.0, 0.0, [])
+
+
+def test_el_mes_en_curso_da_promedio_diario_y_proyeccion(cliente, crear):
+    # "Hoy" es el 15 de junio: 150 en 15 días son 10 al día y 300 en los 30 días del mes.
+    crear(fecha="2026-06-01", monto="100")
+    crear(fecha="2026-06-15", monto="50")
+
+    datos = cliente.get(COMPARACION, params={"mes": "2026-06"}).json()
+
+    assert (datos["promedio_diario"], datos["proyeccion"]) == (10.0, 300.0)
+
+
+def test_un_mes_pasado_reparte_entre_todos_sus_dias_y_no_proyecta(cliente, crear):
+    crear(fecha="2026-02-10", monto="56")
+
+    datos = cliente.get(COMPARACION, params={"mes": "2026-02"}).json()
+
+    assert (datos["promedio_diario"], datos["proyeccion"]) == (2.0, None)
+
+
+def test_un_mes_futuro_no_tiene_ritmo(cliente):
+    datos = cliente.get(COMPARACION, params={"mes": "2026-08"}).json()
+
+    assert (datos["promedio_diario"], datos["proyeccion"]) == (0.0, None)
+
+
+def test_sin_gastos_el_ritmo_es_cero(cliente):
+    datos = cliente.get(COMPARACION, params={"mes": "2026-06"}).json()
+
+    assert (datos["promedio_diario"], datos["proyeccion"]) == (0.0, 0.0)
 
 
 def test_la_comparacion_solo_mira_los_gastos_propios(cliente, otro_cliente, crear):
