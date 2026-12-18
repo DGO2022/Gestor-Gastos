@@ -49,6 +49,25 @@ def _a_decimal(valor: object) -> Decimal | None:
     return None
 
 
+def _monto_valido(valor: object) -> Decimal:
+    monto = _a_decimal(valor)
+    if monto is None:
+        raise _invalido("El monto debe ser un número, por ejemplo 12.50")
+    if monto <= 0:
+        raise _invalido("El monto debe ser mayor que 0")
+    if monto > MONTO_MAXIMO:
+        raise _invalido(f"El monto no puede superar {MONTO_MAXIMO:,}")
+    if monto != monto.quantize(DOS_DECIMALES):
+        raise _invalido("El monto admite como máximo 2 decimales")
+    return monto.quantize(DOS_DECIMALES)
+
+
+def _categoria_valida(valor: object) -> str:
+    if valor not in CATEGORIAS:
+        raise _invalido("Elige una categoría de la lista")
+    return valor
+
+
 class GastoEntrada(BaseModel):
     """Datos para crear o editar un gasto."""
 
@@ -60,23 +79,12 @@ class GastoEntrada(BaseModel):
     @field_validator("monto", mode="before")
     @classmethod
     def _validar_monto(cls, valor: object) -> Decimal:
-        monto = _a_decimal(valor)
-        if monto is None:
-            raise _invalido("El monto debe ser un número, por ejemplo 12.50")
-        if monto <= 0:
-            raise _invalido("El monto debe ser mayor que 0")
-        if monto > MONTO_MAXIMO:
-            raise _invalido(f"El monto no puede superar {MONTO_MAXIMO:,}")
-        if monto != monto.quantize(DOS_DECIMALES):
-            raise _invalido("El monto admite como máximo 2 decimales")
-        return monto.quantize(DOS_DECIMALES)
+        return _monto_valido(valor)
 
     @field_validator("categoria", mode="before")
     @classmethod
     def _validar_categoria(cls, valor: object) -> str:
-        if valor not in CATEGORIAS:
-            raise _invalido("Elige una categoría de la lista")
-        return valor
+        return _categoria_valida(valor)
 
     @field_validator("fecha", mode="before")
     @classmethod
@@ -230,6 +238,23 @@ class TotalCategoria(BaseModel):
     categoria: str
     total: float
     cantidad: int
+
+
+class Presupuesto(BaseModel):
+    """Tope de gasto mensual para una categoría. Vale para todos los meses."""
+
+    categoria: str = Field(json_schema_extra={"enum": list(CATEGORIAS)})
+    monto: float
+
+    @field_validator("monto", mode="before")
+    @classmethod
+    def _validar_monto(cls, valor: object) -> Decimal:
+        return _monto_valido(valor)
+
+    @field_validator("categoria", mode="before")
+    @classmethod
+    def _validar_categoria(cls, valor: object) -> str:
+        return _categoria_valida(valor)
 
 
 class CategoriaComparada(BaseModel):

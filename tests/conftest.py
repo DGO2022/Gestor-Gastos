@@ -28,7 +28,7 @@ def _vaciar_postgres() -> None:
     import psycopg
 
     with psycopg.connect(URL_POSTGRES) as conexion:
-        conexion.execute("DROP TABLE IF EXISTS gastos, sesiones, usuarios CASCADE")
+        conexion.execute("DROP TABLE IF EXISTS presupuestos, gastos, sesiones, usuarios CASCADE")
 
 
 @pytest.fixture(autouse=True)
