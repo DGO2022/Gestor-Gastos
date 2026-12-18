@@ -1,5 +1,7 @@
 """Punto de entrada: la API bajo /api y la página web en /."""
 
+import csv
+import io
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -95,6 +97,8 @@ async def cabeceras_de_seguridad(peticion: Request, siguiente):
     respuesta.headers["X-Content-Type-Options"] = "nosniff"  # no adivinar tipos de archivo
     respuesta.headers["X-Frame-Options"] = "DENY"  # la página no se puede incrustar en otra web
     respuesta.headers["Referrer-Policy"] = "same-origin"
+    # La app no usa cámara, micrófono ni ubicación: ninguna página puede pedirlos.
+    respuesta.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     if peticion.url.scheme == "https":  # obliga a usar siempre la conexión cifrada
         respuesta.headers["Strict-Transport-Security"] = "max-age=31536000"
     return respuesta
@@ -350,6 +354,37 @@ def listar_gastos(usuario: Usuario, conexion: Conexion, mes: Mes = None):
     return db.listar_gastos(conexion, usuario["id"], mes)
 
 
+# Excel ejecuta como fórmula una celda que empieza con estos signos: una nota como
+# "=HYPERLINK(...)" podría engañar a quien abra el archivo. Se anteponen con un apóstrofo.
+_INICIO_DE_FORMULA = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _celda_segura(texto: str) -> str:
+    return f"'{texto}" if texto.startswith(_INICIO_DE_FORMULA) else texto
+
+
+@app.get(
+    "/api/gastos/exportar",
+    response_class=Response,
+    responses={200: {"content": {"text/csv": {}}, "description": "Archivo CSV"}},
+)
+def exportar_gastos(usuario: Usuario, conexion: Conexion, mes: Mes = None) -> Response:
+    """Descarga los gastos en CSV para abrirlos en Excel. Con `mes`, solo los de ese mes."""
+    salida = io.StringIO()
+    escritor = csv.writer(salida, lineterminator="\r\n")
+    escritor.writerow(["Fecha", "Categoría", "Monto", "Nota"])
+    for gasto in db.listar_gastos(conexion, usuario["id"], mes):
+        monto = f"{gasto['monto']:.2f}"
+        escritor.writerow([gasto["fecha"], gasto["categoria"], monto, _celda_segura(gasto["nota"])])
+    nombre = f"gastos-{mes}.csv" if mes else "gastos.csv"
+    return Response(
+        # El BOM al inicio hace que Excel lea bien las tildes y la ñ.
+        content="\ufeff" + salida.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
+    )
+
+
 @app.post("/api/gastos", response_model=Gasto, status_code=201)
 def crear_gasto(gasto: GastoEntrada, usuario: Usuario, conexion: Conexion):
     return db.crear_gasto(conexion, usuario["id"], gasto)
@@ -387,9 +422,20 @@ def resumen_por_categoria(usuario: Usuario, conexion: Conexion, mes: Mes = None)
 # --- Página web ----------------------------------------------------------
 
 
+# Refuerza la política de la etiqueta <meta> de index.html con lo que solo puede ir en
+# una cabecera, como impedir que otra web incruste la página (frame-ancestors).
+POLITICA_DE_CONTENIDO = (
+    "default-src 'self'; base-uri 'self'; form-action 'self';"
+    " object-src 'none'; frame-ancestors 'none'"
+)
+
+
 @app.get("/", include_in_schema=False)
 def pagina():
-    return FileResponse(config.CARPETA_WEB / "index.html")
+    return FileResponse(
+        config.CARPETA_WEB / "index.html",
+        headers={"Content-Security-Policy": POLITICA_DE_CONTENIDO},
+    )
 
 
 app.mount("/static", StaticFiles(directory=config.CARPETA_WEB), name="static")
